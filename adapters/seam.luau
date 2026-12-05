@@ -3,10 +3,10 @@
 local Types = require("./types")
 local env = require("./support/seam_env")
 
--- Seam dev @ bdb541467183ebdf488f282448b53cf78f52b347
+-- Seam dev @ e78ff9de84914907abf998b52bec36fb50a183e9
 -- https://github.com/MiaGobble/Seam/tree/dev
 --
--- The package root waits on RunService, so this adapter requires Value, Computed, and Batch
+-- The package root waits on RunService, so this adapter requires Value, Computed, Effect, and Batch
 -- directly. assemble.py rewrites the vendored sources to @seam and injects headless `game` / `task`.
 
 type Computed = Types.Computed
@@ -17,6 +17,7 @@ local flushDeferred = env.flush
 local Batch = require("@seam/Modules/Batch") :: any
 local Value = require("@seam/Constructors/States/Value") :: (any) -> any
 local createComputed = require("@seam/Constructors/States/Computed") :: ((any) -> any) -> any
+local createEffect = require("@seam/Constructors/States/Effect") :: ((any) -> any) -> any
 
 -- Scope's metadata loader requires every constructor, including ones that touch DataModel
 -- services at load. Own the states we create and Destroy them on cleanup instead.
@@ -91,14 +92,12 @@ local M: Framework = {
 			end,
 		}
 	end,
-	-- Seam has no effect primitive. A Computed reruns when a state passed to Use changes.
-	-- Reading .Value once forces that first run before effect() returns.
+	-- Effect runs the callback immediately, then again when a read passed to Use changes.
 	effect = function(fn: () -> ...any)
-		local node = track(createComputed(tracked(function(): any
+		track(createEffect(tracked(function(): any
 			fn()
 			return nil
 		end)))
-		local _ = node.Value
 	end,
 	withBatch = function(fn: () -> ())
 		batchDepth += 1
