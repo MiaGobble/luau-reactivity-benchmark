@@ -1,0 +1,17 @@
+-- Imports
+local IsState = require(script.Parent.IsState)
+
+return function(state : any?) : any?
+	-- Nothing exists? No problem.
+	if state == nil then
+		return nil
+	end
+
+	-- Is it a state? Return the value of that state.
+	if IsState(state) then
+		return state.Value
+	end
+
+	-- Just normal userdata? That's cool too.
+	return state
+end

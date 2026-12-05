@@ -1,0 +1,184 @@
+-- Imports
+local Modules = script.Parent.Parent.Parent.Modules
+local Bucket = require(Modules.Bucket)
+local Symbol = require(Modules.Symbol)
+local ConstructorMetadata = require(Modules.ConstructorMetadata)
+local CreateDeepTraceback = require(Modules.CreateDeepTraceback)
+
+local function CreateScope(scopedObjects : {[string] : any})
+	-- Scopes have been a headache to get working, since I'm a dumdum
+
+	local IsDestroyed = false
+
+	if not scopedObjects then
+		scopedObjects = {}
+	end
+
+	scopedObjects = table.clone(scopedObjects)
+
+	local ScopeInstance = {
+		__SEAM_OBJECT = Symbol.new("Scope"),
+	}
+
+	function ScopeInstance.InnerScope(self : any, newScopedObjects : {[string] : any}?)
+		if IsDestroyed then
+			warn(`Attempted to create inner scope but scope is already destroyed: {CreateDeepTraceback()}`)
+			return
+		end
+
+		local MergedScopedObjects = if newScopedObjects ~= nil then newScopedObjects else {}
+
+		-- Take the current scoped objects and copy them to the new table
+		for index, object in self.ScopedObjects do
+			MergedScopedObjects[index] = object
+		end
+
+		local NewScope = CreateScope(MergedScopedObjects)
+		NewScope.ParentScope = self
+		self.Bucket:Add(NewScope) -- Add the new sub-scope to the parent bucket
+
+		return NewScope
+	end
+
+	function ScopeInstance.AddObject<T>(self : any, object : T)
+		if IsDestroyed then
+			warn(`Attempted to add object to scope but scope is already destroyed: {CreateDeepTraceback()}`)
+			return
+		end
+
+		return self.Bucket:Add(object)
+	end
+
+	function ScopeInstance.RemoveObject(self : any, object : any)
+		if IsDestroyed then
+			warn(`Attempted to remove object from scope but scope is already destroyed: {CreateDeepTraceback()}`)
+			return
+		end
+
+		self.Bucket:Remove(object)
+	end
+
+	function ScopeInstance.CleanInnerScopes(self : any)
+		if IsDestroyed then
+			warn(`Attempted to clean inner scopes but scope is already destroyed: {CreateDeepTraceback()}`)
+			return
+		end
+
+		for object in self.Bucket.CleanupQueue do
+			if typeof(object) == "table" and object.__SEAM_OBJECT and tostring(object.__SEAM_OBJECT) == "Scope" then
+				object:Destroy()
+				self.Bucket:Remove(object)
+			end
+		end
+	end
+
+	function ScopeInstance.Destroy(self : any)
+		if IsDestroyed then
+			warn(`Attempted to destroy scope but scope is already destroyed: {CreateDeepTraceback()}`)
+			return
+		end
+
+		IsDestroyed = true
+		self.Bucket:Destroy()
+		self.Bucket = nil
+
+		local ParentScope = rawget(self, "ParentScope")
+
+		if ParentScope then
+			-- When an inner scope is destroyed, remove it from the parent scope
+			local ParentBucket = rawget(ParentScope, "Bucket")
+
+			if ParentBucket and not ParentBucket.IsCleaning then
+				ParentBucket:Remove(self)
+			end
+
+			rawset(self, "ParentScope", nil)
+		end
+	end
+
+	setmetatable(ScopeInstance, {
+		__index = function(self : any, key : string)
+		if IsDestroyed then
+			warn(`Attempted to index a scope with {key} but scope is already destroyed: {CreateDeepTraceback()}`)
+			return
+		end
+
+		if not key then
+			warn(`Attempt to index a scope with nil{"\n"}{CreateDeepTraceback()}`)
+			return
+		end
+
+		local Object = scopedObjects[key]
+
+		if Object == nil then
+			warn(`Attempt to index a scope with {key} when it does not exist in scope{"\n"}{CreateDeepTraceback()}`)
+			return nil
+		end
+
+		local CanBeScoped = ConstructorMetadata.GetCanBeScoped(Object)
+		if typeof(Object) == "function" then
+			if CanBeScoped ~= nil and CanBeScoped ~= true then
+				error("Object is not a valid scopable Seam object")
+			end
+		elseif typeof(Object) ~= "table" or CanBeScoped ~= true then
+			error("Object is not a valid scopable Seam object")
+		end
+
+		return function(_, ...)
+			if not self.Bucket then -- If the bucket instance doesn't exist, the scope is likely destroyed
+				warn(`Attempted to use something in scope ({key}) but scope is already destroyed: {CreateDeepTraceback()}`)
+				return
+			end
+
+			-- Seam things are called as functions, so this is a wrapper
+			-- function that puts any created instances into the bucket
+			local Tuple = nil
+
+			if typeof(Object) == "function" then
+				if key == "New" then
+					local Args = {...}
+					table.insert(Args, self)
+					Tuple = {Object(unpack(Args))}
+				elseif CanBeScoped ~= nil then
+					-- Seam constructors are plain functions.
+					Tuple = {Object(...)}
+				else
+					-- If it's a non-Seam function, let's pass the scope as the first parameter,
+					-- then pass in everything else
+					Tuple = {Object(self, ...)}
+				end
+			elseif key == "New" then
+				-- For New specifically, we want to actually put scope at the end. In the
+				-- future, if seam requires scopes, this will change
+				local Args = {...}
+				table.insert(Args, self)
+				Tuple = {Object(unpack(Args))}
+			else
+				-- Right now, scope is not passed in to most seam objects
+				Tuple = {Object(...)}
+			end
+
+			-- If nothing returns, don't bother running the rest of the code
+			if #Tuple == 0 then
+				return
+			end
+
+			-- But yeah, let's add created things to the bucket
+			for _, thisValue in Tuple do
+				self.Bucket:Add(thisValue)
+			end
+
+			-- Unpack the tuple and return it ALLLLLLLL
+			return unpack(Tuple)
+		end
+		end,
+	})
+
+	ScopeInstance.ScopedObjects = scopedObjects
+	ScopeInstance.Bucket = Bucket.new()
+	ScopeInstance.ParentScope = nil
+
+	return ScopeInstance
+end
+
+return CreateScope

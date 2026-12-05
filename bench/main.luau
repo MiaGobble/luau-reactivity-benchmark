@@ -40,6 +40,9 @@ local ADAPTERS: { [string]: () -> Framework } = {
 	fusion = function()
 		return require("../adapters/fusion")
 	end,
+	seam = function()
+		return require("../adapters/seam")
+	end,
 	signals = function()
 		return require("../adapters/signals")
 	end,

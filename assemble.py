@@ -1,9 +1,12 @@
-"""Assemble Wally packages in place for the headless Luau CLI.
+"""Assemble Wally packages and the vendored Seam snapshot for the headless Luau CLI.
 
 Runs `wally install`, rewrites Roblox instance `require(...)` calls to Luau string requires across each
 package's Rojo tree, re-points cross-package shims under `Packages/_Index`, and generates `.luaurc`
 aliases (`@<name>` and `@<name>.<Child>`). Re-runs automatically when `wally.toml`, `wally.lock`, or this
 script changes.
+
+Seam (`vendor/seam`, a dev-branch snapshot) is copied to `.headless/seam`, rewritten the same way, and
+aliased as `@seam`.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -24,6 +28,16 @@ PACKAGES = ROOT / "Packages"
 INDEX = PACKAGES / "_Index"
 LUAURC = ROOT / ".luaurc"
 STAMP = PACKAGES / ".headless"  # wally install wipes Packages/
+VENDOR_SEAM = ROOT / "vendor" / "seam"
+HEADLESS = ROOT / ".headless"
+HEADLESS_SEAM = HEADLESS / "seam"
+SEAM_STAMP = HEADLESS / "seam.stamp"
+SEAM_ALIAS = "seam"
+SEAM_ENV_ALIAS = "seam_env"
+SEAM_ENV = ROOT / "adapters" / "support" / "seam_env"
+SEAM_ENV_PREAMBLE = (
+    'local __seam_env = require("@seam_env")\nlocal game = __seam_env.game\nlocal task = __seam_env.task\n'
+)
 
 # Known upstream repositories for Wally packages whose published wally.toml omits `repository`.
 REPO_FALLBACKS: dict[str, str] = {
@@ -477,6 +491,117 @@ def _valid_alias_key(key: str) -> bool:
     return key != "self" and bool(ALIAS_KEY_RE.match(key))
 
 
+def _hash_tree(root: Path) -> str:
+    """Hash every file under `root`, plus this script so converter changes rebuild Seam."""
+    digest = hashlib.sha256()
+    if root.is_dir():
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(name for name in dirnames if name != "__pycache__")
+            for name in sorted(filenames):
+                path = Path(dirpath) / name
+                data = path.read_bytes()
+                rel = path.relative_to(root).as_posix()
+                digest.update(rel.encode("utf-8"))
+                digest.update(b"\0")
+                digest.update(data)
+    script = Path(__file__).resolve().read_bytes()
+    digest.update(b"\nassemble.py\n")
+    digest.update(script)
+    return digest.hexdigest()
+
+
+def _seam_alias() -> str:
+    """Return the `.luaurc` path for `@seam`. `.headless` starts with a dot, so `_rel` would skip `./`."""
+    rel = os.path.relpath(HEADLESS_SEAM, ROOT).replace(os.sep, "/")
+    if rel.startswith("./") or rel.startswith("../"):
+        return rel
+    return "./" + rel
+
+
+def _read_aliases() -> dict[str, str]:
+    if not LUAURC.is_file():
+        return {}
+    try:
+        raw = json.loads(LUAURC.read_text(encoding="utf-8")).get("aliases", {})
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): str(value) for key, value in raw.items()}
+
+
+def _seam_current() -> bool:
+    try:
+        return (
+            SEAM_STAMP.is_file()
+            and SEAM_STAMP.read_text(encoding="utf-8").strip() == _hash_tree(VENDOR_SEAM)
+            and HEADLESS_SEAM.is_dir()
+        )
+    except OSError:
+        return False
+
+
+def _inject_seam_env(root: Path) -> int:
+    """Give every rewritten module the headless `game` and `task` locals.
+
+    Luau modules do not share globals, so assigning them from the adapter never reaches Seam.
+    """
+    count = 0
+    for dirpath, _, filenames in os.walk(root):
+        for name in filenames:
+            if not name.endswith((".luau", ".lua")):
+                continue
+            path = Path(dirpath) / name
+            src = path.read_text(encoding="utf-8")
+            if src.startswith(("--!strict", "--!nonstrict", "--!nocheck")):
+                newline = src.find("\n")
+                if newline == -1:
+                    updated = src + "\n" + SEAM_ENV_PREAMBLE
+                else:
+                    updated = src[: newline + 1] + SEAM_ENV_PREAMBLE + src[newline + 1 :]
+            else:
+                updated = SEAM_ENV_PREAMBLE + src
+            path.write_text(updated, encoding="utf-8", newline="\n")
+            count += 1
+    return count
+
+
+def _seam_env_alias() -> str:
+    rel = os.path.relpath(_strip_module_ext(str(SEAM_ENV)), ROOT).replace(os.sep, "/")
+    if rel.startswith("./") or rel.startswith("../"):
+        return rel
+    return "./" + rel
+
+
+def prepare_seam() -> None:
+    """Copy `vendor/seam` to `.headless/seam` and rewrite its instance requires."""
+    if not VENDOR_SEAM.is_dir():
+        sys.exit("error: vendor/seam is missing")
+    if HEADLESS_SEAM.exists():
+        shutil.rmtree(HEADLESS_SEAM)
+    HEADLESS.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(VENDOR_SEAM, HEADLESS_SEAM)
+    rewritten = _convert_tree({(): str(HEADLESS_SEAM)})
+    injected = _inject_seam_env(HEADLESS_SEAM)
+    print(f"  @{SEAM_ALIAS}: {rewritten} instance-require(s) rewritten, {injected} module(s) given headless globals")
+    SEAM_STAMP.write_text(_hash_tree(VENDOR_SEAM) + "\n", encoding="utf-8")
+
+
+def ensure_seam() -> None:
+    """Rewrite Seam when `vendor/seam` or this script changes, and keep `@seam` in `.luaurc`."""
+    if not VENDOR_SEAM.is_dir():
+        sys.exit("error: vendor/seam is missing")
+    if not _seam_current():
+        print("seam sources not assembled (or out of date), rewriting", file=sys.stderr)
+        prepare_seam()
+    aliases = _read_aliases()
+    merged = dict(aliases)
+    merged[SEAM_ALIAS] = _seam_alias()
+    merged[SEAM_ENV_ALIAS] = _seam_env_alias()
+    if merged != aliases:
+        write_json(LUAURC, {"aliases": dict(sorted(merged.items()))})
+
+
 def assemble() -> None:
     """Install Wally packages and rewrite their module trees for headless Luau."""
     print("# wally install", flush=True)
@@ -510,10 +635,11 @@ def assemble() -> None:
             Path(shim).write_text(f'return require("{req}")\n', encoding="utf-8")
     write_json(LUAURC, {"aliases": dict(sorted(aliases.items()))})
     STAMP.write_text(_stamp() + "\n", encoding="utf-8")
+    ensure_seam()
 
 
 def ensure() -> None:
-    """Run `assemble()` when `Packages/` or `.luaurc` is missing or out of date."""
+    """Run `assemble()` when `Packages/` or `.luaurc` is missing or out of date, then refresh Seam."""
     try:
         expected_shims = all((PACKAGES / f"{dep}.lua").is_file() for dep in _declared_dependencies())
         current = (
@@ -527,6 +653,8 @@ def ensure() -> None:
     if not current:
         print("packages not assembled (or out of date), assembling", file=sys.stderr)
         assemble()
+    else:
+        ensure_seam()
 
 
 if __name__ == "__main__":

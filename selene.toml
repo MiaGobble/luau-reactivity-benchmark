@@ -1,2 +1,2 @@
 std = "luau"
-exclude = ["Packages/**"]
+exclude = ["Packages/**", "vendor/**", ".headless/**"]
