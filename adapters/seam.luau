@@ -49,7 +49,7 @@ local function cleanup()
 	end
 end
 
--- `read` has no Use argument, so forward the Use that Computed passed into the active callback.
+-- `read` has no Use argument, so forward the Use that Computed or Effect passed into the active callback.
 local function tracked(fn: () -> any): (any) -> any
 	return function(use: any): any
 		local previous = tracking
@@ -93,11 +93,15 @@ local M: Framework = {
 		}
 	end,
 	-- Effect runs the callback immediately, then again when a read passed to Use changes.
+	-- One wrapper forwards Use. Effect ignores the callback return, so the body is `fn` itself.
 	effect = function(fn: () -> ...any)
-		track(createEffect(tracked(function(): any
+		track(createEffect(function(use: any): any
+			local previous = tracking
+			tracking = use
 			fn()
+			tracking = previous
 			return nil
-		end)))
+		end))
 	end,
 	withBatch = function(fn: () -> ())
 		batchDepth += 1
