@@ -305,14 +305,14 @@ def _draw_bar_label(
         mult_svg = f'<tspan class="b" dx="5">{mult}</tspan>' if mult else ""
         canvas.front.append(
             f'<text x="{layout.x0 + 9}" y="{cy:.1f}" class="tw s93">'
-            f'<tspan class="o9">{esc(fw)}</tspan>{mult_svg}'
+            f'<tspan class="o9">{esc(_fw_label(fw))}</tspan>{mult_svg}'
             f'<tspan class="o7 s83" dx="5">{esc(amount)}{esc(extra)}</tspan></text>'
         )
     else:
         mult_svg = f'<tspan class="tt b" dx="5">{mult}</tspan>' if mult else ""
         canvas.front.append(
             f'<text x="{layout.x0 + w + 7:.1f}" y="{cy:.1f}" class="tl s93">'
-            f"<tspan>{esc(fw)}</tspan>{mult_svg}"
+            f"<tspan>{esc(_fw_label(fw))}</tspan>{mult_svg}"
             f'<tspan class="tm s83" dx="5">{esc(amount)}{esc(extra)}</tspan></text>'
         )
 
@@ -369,6 +369,14 @@ def _render_header(canvas: Canvas, layout: Layout, flag: str, luau_version: str 
         f'<text x="{layout.x0 - 14}" y="{y}" class="tm e s95">relative time (lower is faster)</text>'
     )
     return y + 6
+
+
+def _fw_label(fw: str) -> str:
+    """Bar text. The two Seam columns share a package name, so show the version."""
+    meta = assemble.package_meta(fw)
+    if meta and meta[0] == "miagobble/seam":
+        return f"seam {meta[1]}"
+    return fw
 
 
 def _format_hero_name(fw: str) -> str:
@@ -446,7 +454,7 @@ def _render_benchmark_group(
             canvas.front.append(
                 f'<rect x="{layout.x0}" y="{by}" width="{layout.plot_w}" height="{BAR_H}" rx="3" class="dnfr"/>'
                 f'<text x="{layout.x0 + 9}" y="{by + BAR_H - 3.8:.1f}" '
-                f'class="dnf s93">{esc(fw)} · DNF ({esc(reason)})</text>'
+                f'class="dnf s93">{esc(_fw_label(fw))} · DNF ({esc(reason)})</text>'
             )
         else:
             rel = _safe_ratio(float(secs), best)

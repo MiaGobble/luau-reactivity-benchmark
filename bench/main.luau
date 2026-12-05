@@ -43,6 +43,9 @@ local ADAPTERS: { [string]: () -> Framework } = {
 	seam = function()
 		return require("../adapters/seam")
 	end,
+	seam11 = function()
+		return require("../adapters/seam11")
+	end,
 	signals = function()
 		return require("../adapters/signals")
 	end,
