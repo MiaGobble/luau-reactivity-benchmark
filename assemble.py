@@ -6,8 +6,6 @@ aliases (`@<name>` and `@<name>.<Child>`). Re-runs automatically when `wally.tom
 script changes.
 
 Seam dev (`vendor/seam`) is copied to `.headless/seam`, rewritten the same way, and aliased as `@seam`.
-The published Wally package (`seam11`, `miagobble/seam@1.1.0`) is rewritten with the other dependencies,
-then given the same headless `game` / `task` locals.
 """
 
 from __future__ import annotations
@@ -34,9 +32,7 @@ HEADLESS = ROOT / ".headless"
 HEADLESS_SEAM = HEADLESS / "seam"
 SEAM_STAMP = HEADLESS / "seam.stamp"
 SEAM_ALIAS = "seam"
-SEAM_WALLY_SCOPE = "miagobble"
-SEAM_WALLY_NAME = "seam"
-# Vendored dev has no Wally shim. The published release is the `seam11` dependency.
+# Vendored dev has no Wally shim, so the chart hero would otherwise be the bare adapter name.
 VENDORED_META: dict[str, tuple[str, str, str]] = {
     "seam": ("miagobble/seam", "dev", "https://github.com/MiaGobble/Seam/tree/dev"),
 }
@@ -625,9 +621,6 @@ def assemble() -> None:
         name = os.path.splitext(os.path.basename(shim))[0]
         mounts = _mounts(target[3])
         print(f"  @{name}: {_convert_tree(mounts)} instance-require(s) rewritten")
-        if (target[0], target[1]) == (SEAM_WALLY_SCOPE, SEAM_WALLY_NAME):
-            injected = _inject_seam_env(Path(mounts[()]))
-            print(f"  @{name}: {injected} module(s) given headless globals")
         converted.add(mounts[()])
         for inst, src in mounts.items():
             if inst == PARENT_CONTAINER:
