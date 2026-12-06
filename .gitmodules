@@ -1,0 +1,4 @@
+[submodule "vendor/seam"]
+	path = vendor/seam
+	url = https://github.com/MiaGobble/Seam
+	branch = dev

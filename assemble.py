@@ -5,7 +5,8 @@ package's Rojo tree, re-points cross-package shims under `Packages/_Index`, and 
 aliases (`@<name>` and `@<name>.<Child>`). Re-runs automatically when `wally.toml`, `wally.lock`, or this
 script changes.
 
-Seam dev (`vendor/seam`) is copied to `.headless/seam`, rewritten the same way, and aliased as `@seam`.
+Seam dev is the `vendor/seam` submodule (`dev` branch). `assemble.py` copies `vendor/seam/src`
+to `.headless/seam`, rewrites it the same way, and aliases it as `@seam`.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ INDEX = PACKAGES / "_Index"
 LUAURC = ROOT / ".luaurc"
 STAMP = PACKAGES / ".headless"  # wally install wipes Packages/
 VENDOR_SEAM = ROOT / "vendor" / "seam"
+VENDOR_SEAM_SRC = VENDOR_SEAM / "src"
 HEADLESS = ROOT / ".headless"
 HEADLESS_SEAM = HEADLESS / "seam"
 SEAM_STAMP = HEADLESS / "seam.stamp"
@@ -540,7 +542,7 @@ def _seam_current() -> bool:
     try:
         return (
             SEAM_STAMP.is_file()
-            and SEAM_STAMP.read_text(encoding="utf-8").strip() == _hash_tree(VENDOR_SEAM)
+            and SEAM_STAMP.read_text(encoding="utf-8").strip() == _hash_tree(VENDOR_SEAM_SRC)
             and HEADLESS_SEAM.is_dir()
         )
     except OSError:
@@ -580,23 +582,23 @@ def _seam_env_alias() -> str:
 
 
 def prepare_seam() -> None:
-    """Copy `vendor/seam` to `.headless/seam` and rewrite its instance requires."""
-    if not VENDOR_SEAM.is_dir():
-        sys.exit("error: vendor/seam is missing")
+    """Copy `vendor/seam/src` to `.headless/seam` and rewrite its instance requires."""
+    if not VENDOR_SEAM_SRC.is_dir():
+        sys.exit("error: vendor/seam/src is missing. Run `git submodule update --init vendor/seam`.")
     if HEADLESS_SEAM.exists():
         shutil.rmtree(HEADLESS_SEAM)
     HEADLESS.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(VENDOR_SEAM, HEADLESS_SEAM)
+    shutil.copytree(VENDOR_SEAM_SRC, HEADLESS_SEAM)
     rewritten = _convert_tree({(): str(HEADLESS_SEAM)})
     injected = _inject_seam_env(HEADLESS_SEAM)
     print(f"  @{SEAM_ALIAS}: {rewritten} instance-require(s) rewritten, {injected} module(s) given headless globals")
-    SEAM_STAMP.write_text(_hash_tree(VENDOR_SEAM) + "\n", encoding="utf-8")
+    SEAM_STAMP.write_text(_hash_tree(VENDOR_SEAM_SRC) + "\n", encoding="utf-8")
 
 
 def ensure_seam() -> None:
-    """Rewrite Seam when `vendor/seam` or this script changes, and keep `@seam` in `.luaurc`."""
-    if not VENDOR_SEAM.is_dir():
-        sys.exit("error: vendor/seam is missing")
+    """Rewrite Seam when `vendor/seam/src` or this script changes, and keep `@seam` in `.luaurc`."""
+    if not VENDOR_SEAM_SRC.is_dir():
+        sys.exit("error: vendor/seam/src is missing. Run `git submodule update --init vendor/seam`.")
     if not _seam_current():
         print("seam sources not assembled (or out of date), rewriting", file=sys.stderr)
         prepare_seam()

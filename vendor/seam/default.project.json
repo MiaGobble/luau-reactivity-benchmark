@@ -1,0 +1,13 @@
+{
+  "name": "seam",
+
+  "tree": {
+    "$className": "DataModel",
+
+    "ReplicatedFirst": {
+      "Seam": {
+        "$path": "src"
+      }
+    }
+  }
+}

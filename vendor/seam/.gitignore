@@ -1,0 +1,65 @@
+# Compiled Lua sources
+luac.out
+
+# luarocks build files
+*.src.rock
+*.zip
+*.tar.gz
+
+# Object files
+*.o
+*.os
+*.ko
+*.obj
+*.elf
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Libraries
+*.lib
+*.a
+*.la
+*.lo
+*.def
+*.exp
+
+# Shared objects (inc. Windows DLLs)
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Executables
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
+
+sourcemap.json
+build
+test-place.rbxl
+test-place.rbxlx
+.tools/
+
+# wally
+Packages/
+ServerPackages/
+DevPackages/
+wally.lock
+wally-package-types.d.luau
+
+# pesde
+luau_packages/
+roblox_packages/
+lune_packages/
+.pesde/
+pesde.lock
+
+# docs site (Docusaurus)
+website/node_modules/
+website/.docusaurus/
+website/.cache-loader/

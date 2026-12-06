@@ -3,11 +3,11 @@
 local Types = require("./types")
 local env = require("./support/seam_env")
 
--- Seam dev @ 7b5578c8375abb625a425aa18beb5056428dcb1f
+-- Seam dev, checked out as the vendor/seam submodule (branch dev).
 -- https://github.com/MiaGobble/Seam/tree/dev
 --
 -- The package root waits on RunService, so this adapter requires Value, Computed, Effect, and Batch
--- directly. assemble.py rewrites the vendored sources to @seam and injects headless `game` / `task`.
+-- directly. assemble.py copies the submodule's `src` to `@seam` and injects headless `game` / `task`.
 
 type Computed = Types.Computed
 type Signal = Types.Signal
