@@ -3,7 +3,7 @@
 local Types = require("./types")
 local env = require("./support/seam_env")
 
--- Seam dev @ e78ff9de84914907abf998b52bec36fb50a183e9
+-- Seam dev @ 3825ec52672aab52d2f335c5ca3d9853bb9ee4b8
 -- https://github.com/MiaGobble/Seam/tree/dev
 --
 -- The package root waits on RunService, so this adapter requires Value, Computed, Effect, and Batch
