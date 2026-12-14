@@ -2,46 +2,43 @@
 local Modules = script.Parent.Parent.Parent.Modules
 local Graph = require(Modules.Graph)
 local StateManager = require(Modules.StateManager)
-local Bucket = require(Modules.Bucket)
-local Signal = require(Modules.Signal)
-local Symbol = require(Modules.Symbol)
 local IsValueChanged = require(Modules.IsValueChanged)
-local TrackedRead = require(Modules.TrackedRead)
 
-local DirtySlot = Graph.DirtySlot
-local EvaluatingSlot = Graph.EvaluatingSlot
-local DestroyedSlot = Graph.DestroyedSlot
-
--- Constants
-const COMPUTED_SYMBOL = Symbol.new("ComputedInstance")
-
--- Variables
-const ComputedMethods = {}
-
-local function EnsureBucket(self)
-	local BucketInstance = self.__SEAM_BUCKET
-
-	if BucketInstance == nil then
-		BucketInstance = Bucket.new()
-		rawset(self, "__SEAM_BUCKET", BucketInstance)
+-- Called by the graph when a source changed, or by Get when the value is stale.
+local function Update(self)
+	if self.Status == "Destroyed" or self.Status == "Evaluating" then
+		return
 	end
 
-	return BucketInstance
-end
+	local Previous = self.__SEAM_VALUE
+	local IsFirstRun = not self.IsInitialized
+	local Result = Graph.Evaluate(self)
 
-local function EnsureAttached(self)
-	local AttachedSignal = self.__SEAM_ATTACHED
+	-- Stored before Commit, because linking can flush a reader that reads this value.
+	self.__SEAM_VALUE = Result
+	self.IsInitialized = true
+	Graph.Commit(self)
 
-	if AttachedSignal == nil then
-		AttachedSignal = Signal.new()
-		rawset(self, "__SEAM_ATTACHED", AttachedSignal)
+	if self.Status == "Destroyed" or IsFirstRun or not IsValueChanged(Previous, Result) then
+		return
 	end
 
-	return AttachedSignal
+	Graph.Notify(self)
 end
 
-function ComputedMethods:Destroy()
-	Graph.DestroyNode(self.__SEAM_NODE)
+local function Get(self) : any
+	local Status = self.Status
+
+	-- Never run, or a source changed while nothing was listening.
+	if Status == "Dirty" or (Status == "Clean" and not self.IsInitialized) then
+		Graph.Pull(self)
+	end
+
+	return self.__SEAM_VALUE
+end
+
+local function Destroy(self)
+	Graph.DestroyNode(self)
 
 	local BucketInstance = self.__SEAM_BUCKET
 
@@ -50,94 +47,19 @@ function ComputedMethods:Destroy()
 	end
 end
 
-const ComputedMetatable = {
-	__index = function(self, index)
-		if index == "Value" then
-			return self.__SEAM_PULL()
-		elseif index == "AttachedToInstance" then
-			return EnsureAttached(self)
-		end
-
-		return ComputedMethods[index]
-	end,
-
-	__call = function(self, object : Instance, index : string)
-		EnsureAttached(self):Fire(object)
-
-		EnsureBucket(self):Add(StateManager.AttachStateToObject(object, {
-			Value = self.__SEAM_PULL,
-			Source = self,
-			PropertyName = index,
-		}))
-
-		return self
-	end,
-}
+const COMPUTED_TEMPLATE = Graph.CreateTemplate({
+	__SEAM_STATE = true,
+	__SEAM_OBJECT = "ComputedInstance",
+	IsInitialized = false,
+	Get = Get,
+	Bind = StateManager.Bind,
+	Destroy = Destroy,
+}, Update)
 
 return function(callback : ((value : any) -> any) -> any?)
-	local CurrentValue = nil
-	local IsInitialized = false
-	local ActiveComputation : any
-	local Node = Graph.CreateNode()
-	local Use, Start, Commit = TrackedRead(Node)
+	local ActiveComputation = table.clone(COMPUTED_TEMPLATE)
 
-	local function Run()
-		if Node[DestroyedSlot] or Node[EvaluatingSlot] then
-			return
-		end
-
-		Graph.PushActive(Node)
-		Node[EvaluatingSlot] = true
-		Node[DirtySlot] = false
-		Start()
-
-		local Previous = CurrentValue
-		local IsFirstRun = not IsInitialized
-		local Result = callback(Use)
-
-		Graph.PopActive(Node)
-		CurrentValue = Result
-		IsInitialized = true
-
-		if Node[DestroyedSlot] then
-			Node[EvaluatingSlot] = false
-			return
-		end
-
-		-- Stay evaluating through Commit. Subscribe can flush, and this run
-		-- already read the values it is linking.
-		Commit()
-		Node[EvaluatingSlot] = false
-
-		if IsFirstRun or not IsValueChanged(Previous, CurrentValue) then
-			return
-		end
-
-		Graph.Notify(ActiveComputation)
-	end
-
-	local function Ensure() : any
-		if Node[DestroyedSlot] or Node[EvaluatingSlot] then
-			return CurrentValue
-		end
-
-		if not IsInitialized or Node[DirtySlot] then
-			Graph.Drive(Run)
-		end
-
-		return CurrentValue
-	end
-
-	Graph.SetEvaluate(Node, Run)
-
-	ActiveComputation = setmetatable({
-		__SEAM_STATE = true,
-		__SEAM_PULL = Ensure,
-		__SEAM_NODE = Node,
-		__SEAM_OBJECT = COMPUTED_SYMBOL,
-	}, ComputedMetatable)
-
-	Graph.Register(ActiveComputation, Node)
+	ActiveComputation.Callback = callback
 
 	return ActiveComputation
 end

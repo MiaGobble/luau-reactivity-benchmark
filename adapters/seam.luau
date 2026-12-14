@@ -1,129 +1,85 @@
 --!strict
 
 local Types = require("./types")
-local env = require("./support/seam_env")
 
--- Seam dev, checked out as the vendor/seam submodule (branch dev).
--- https://github.com/MiaGobble/Seam/tree/dev
+-- Seam experimental, checked out as the vendor/seam submodule.
+-- https://github.com/MiaGobble/Seam/tree/experimental
 --
--- The package root waits on RunService, so this adapter requires Value, Computed, Effect, and Batch
--- directly. assemble.py copies the submodule's `src` to `@seam` and injects headless `game` / `task`.
+-- assemble.py copies the submodule's `src` to `@seam` and injects headless `game` / `task`.
 
 type Computed = Types.Computed
 type Signal = Types.Signal
 type Framework = Types.Framework
 
-local flushDeferred = env.flush
-local Batch = require("@seam/Modules/Batch") :: any
-local Value = require("@seam/Constructors/States/Value") :: (any) -> any
-local createComputed = require("@seam/Constructors/States/Computed") :: ((any) -> any) -> any
-local createEffect = require("@seam/Constructors/States/Effect") :: ((any) -> any) -> any
+local Seam = require("@seam") :: any
 
--- Scope's metadata loader requires every constructor, including ones that touch DataModel
--- services at load. Own the states we create and Destroy them on cleanup instead.
-local owned: { any }? = nil
-local tracking: ((any) -> any)? = nil
-local batchDepth = 0
+local scope: any = nil
+local currentUse: ((any) -> any)? = nil
 
-local function track(node: any): any
-	local list = owned
-	if not list then
-		list = {}
-		owned = list
+local function getScope(): any
+	if not scope then
+		scope = Seam.Scope(Seam)
 	end
-	table.insert(list, node)
-	return node
+	return scope
 end
 
-local function cleanup()
-	tracking = nil
-	batchDepth = 0
-	flushDeferred()
-	local list = owned
-	owned = nil
-	if not list then
-		return
+local function readState(state: any): any
+	local use = currentUse
+	if use then
+		return use(state)
 	end
-	for index = #list, 1, -1 do
-		list[index]:Destroy()
-	end
+	return state:Get()
 end
 
--- `read` has no Use argument, so forward the Use that Computed or Effect passed into the active callback.
+-- `read` takes no Use argument, so forward the Use that Computed or Effect passed in.
 local function tracked(fn: () -> any): (any) -> any
 	return function(use: any): any
-		local previous = tracking
-		tracking = use
+		local previous = currentUse
+		currentUse = use
 		local result = fn()
-		tracking = previous
+		currentUse = previous
 		return result
 	end
 end
 
-local function readNode(node: any): any
-	local use = tracking
-	if use then
-		return use(node)
+local function cleanup()
+	currentUse = nil
+	local s = scope
+	scope = nil
+	if s then
+		s:Destroy()
 	end
-	return node.Value
-end
-
-local function runBatch(fn: () -> ())
-	Batch(fn)
 end
 
 local M: Framework = {
 	signal = function(initial: any): Signal
-		local node = track(Value(initial))
+		local state = getScope():Value(initial)
 		return {
 			read = function(): any
-				return readNode(node)
+				return readState(state)
 			end,
 			write = function(value: any)
-				node.Value = value
+				state:Set(value)
 			end,
 		}
 	end,
 	computed = function(fn: () -> any): Computed
-		local node = track(createComputed(tracked(fn)))
+		local state = getScope():Computed(tracked(fn))
 		return {
 			read = function(): any
-				return readNode(node)
+				return readState(state)
 			end,
 		}
 	end,
-	-- Effect runs the callback immediately, then again when a read passed to Use changes.
-	-- One wrapper forwards Use. Effect ignores the callback return, so the body is `fn` itself.
 	effect = function(fn: () -> ...any)
-		track(createEffect(function(use: any): any
-			local previous = tracking
-			tracking = use
-			fn()
-			tracking = previous
-			return nil
-		end))
+		getScope():Effect(tracked(fn))
 	end,
 	withBatch = function(fn: () -> ())
-		batchDepth += 1
-		local ok, err: any = pcall(runBatch, fn)
-		batchDepth -= 1
-		if batchDepth == 0 then
-			flushDeferred()
-		end
-		if not ok then
-			tracking = nil
-			error(err, 0)
-		end
+		Seam.Batch(fn)
 	end,
 	withBuild = function<T>(fn: () -> T): T
-		if owned then
-			cleanup()
-		end
-		owned = {}
-		tracking = nil
-		batchDepth = 0
+		cleanup()
 		local ok, result: any = pcall(fn)
-		flushDeferred()
 		if not ok then
 			cleanup()
 			error(result, 0)

@@ -5,7 +5,7 @@ package's Rojo tree, re-points cross-package shims under `Packages/_Index`, and 
 aliases (`@<name>` and `@<name>.<Child>`). Re-runs automatically when `wally.toml`, `wally.lock`, or this
 script changes.
 
-Seam dev is the `vendor/seam` submodule (`dev` branch). `assemble.py` copies `vendor/seam/src`
+Seam is the `vendor/seam` submodule (`experimental` branch). `assemble.py` copies `vendor/seam/src`
 to `.headless/seam`, rewrites it the same way, and aliases it as `@seam`.
 """
 
@@ -36,7 +36,7 @@ SEAM_STAMP = HEADLESS / "seam.stamp"
 SEAM_ALIAS = "seam"
 # Vendored dev has no Wally shim, so the chart hero would otherwise be the bare adapter name.
 VENDORED_META: dict[str, tuple[str, str, str]] = {
-    "seam": ("miagobble/seam", "dev", "https://github.com/MiaGobble/Seam/tree/dev"),
+    "seam": ("miagobble/seam", "experimental", "https://github.com/MiaGobble/Seam/tree/experimental"),
 }
 SEAM_ENV_ALIAS = "seam_env"
 SEAM_ENV = ROOT / "adapters" / "support" / "seam_env"

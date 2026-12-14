@@ -1,6 +1,10 @@
 local Modules = script.Parent.Parent.Parent.Modules
 local Graph = require(Modules.Graph)
 
+local function SetParent(child : Instance, parent : Instance)
+	child.Parent = parent
+end
+
 local function ApplyChildren(parent : Instance, children : {any} | any)
 	-- This function just goes through the table and sets the parent of
 	-- every thing in there to the determined parent.
@@ -23,9 +27,7 @@ local function ApplyChildren(parent : Instance, children : {any} | any)
 			error(`Invalid child type! Expected Instance, got {typeof(child)}`)
 		end
 
-		local Success = pcall(function()
-			child.Parent = parent
-		end)
+		local Success = child.Parent == parent or pcall(SetParent, child, parent)
 
 		if Success then
 			table.insert(ChildrenCreated, child)
@@ -37,11 +39,15 @@ end
 
 local function GetOldChildren(oldChildren : {Instance}, newChildren : {Instance})
 	local DifferenceSet = {}
+	local IsKept = {}
+
+	for _, newChild in newChildren do
+		IsKept[newChild] = true
+	end
 
 	for _, oldChild in oldChildren do
-		if not table.find(newChildren, oldChild) then
+		if not IsKept[oldChild] then
 			table.insert(DifferenceSet, oldChild)
-			continue
 		end
 	end
 
@@ -50,19 +56,19 @@ end
 
 return function(object : Instance, children : any) : {Destroy : () -> nil} | {Instance}
 	if typeof(children) == "table" then
-		if children.__SEAM_OBJECT and tostring(children.__SEAM_OBJECT) == "ComputedInstance" then
-			local ActiveChildren = ApplyChildren(object, children.Value)
+		if children.__SEAM_OBJECT == "ComputedInstance" then
+			local ActiveChildren = ApplyChildren(object, children:Get())
 
 			local Connection = Graph.Listen(children, function()
 				-- When computed updates, update the children
 
-				local DifferenceSet = GetOldChildren(ActiveChildren, children.Value)
+				local DifferenceSet = GetOldChildren(ActiveChildren, children:Get())
 
 				for _, child in DifferenceSet do
 					child:Destroy()
 				end
 
-				ActiveChildren = ApplyChildren(object, children.Value)
+				ActiveChildren = ApplyChildren(object, children:Get())
 			end)
 
 			-- Also make sure we clean things up when the parent is destroyed

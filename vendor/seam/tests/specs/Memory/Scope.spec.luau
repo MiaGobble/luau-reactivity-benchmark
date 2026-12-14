@@ -31,9 +31,9 @@ return function(context)
 			end)
 			scope:Track()
 
-			expect(doubled.Value).toBe(3)
-			amount.Value = 5
-			expect(doubled.Value).toBe(6)
+			expect(doubled:Get()).toBe(3)
+			amount:Set(5)
+			expect(doubled:Get()).toBe(6)
 
 			scope:Destroy()
 			expect(destroyed).toBe(1)
@@ -97,6 +97,43 @@ return function(context)
 			expect(hits).toBe(2)
 			removed()
 			expect(hits).toBe(3)
+		end)
+
+		it("looks up parent objects from an inner scope without copying them", function()
+			local calls = {}
+			local function parentMarker()
+				table.insert(calls, "parent")
+			end
+			local function innerMarker()
+				table.insert(calls, "inner")
+			end
+			local function shared()
+				table.insert(calls, "shared")
+			end
+
+			local scope = Scope({
+				Marker = parentMarker,
+				Shared = shared,
+			})
+			local overrides = { Marker = innerMarker }
+			local inner = scope:InnerScope(overrides)
+			local deeper = inner:InnerScope()
+
+			inner:Marker()
+			inner:Shared()
+			deeper:Marker()
+			deeper:Shared()
+			expect(table.concat(calls, ",")).toBe("inner,shared,inner,shared")
+
+			expect(rawget(inner.ScopedObjects, "Shared")).toBeNil()
+			expect(overrides.Shared).toBeNil()
+
+			scope.ScopedObjects.Added = shared
+			deeper:Added()
+			expect(calls[#calls]).toBe("shared")
+			expect(#calls).toBe(5)
+
+			scope:Destroy()
 		end)
 
 		it("rejects objects that cannot be scoped", function()

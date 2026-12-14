@@ -1,6 +1,3 @@
--- Constants
-local EPSILON = 0.001
-
 -- Imports
 local Constructors = script.Parent.Parent.Parent
 local Modules = Constructors.Parent.Modules
@@ -8,11 +5,12 @@ local Graph = require(Modules.Graph)
 local GetValue = require(Constructors.Utilities.GetValue)
 local StateManager = require(Modules.StateManager)
 local ValuePacker = require(Modules.ValuePacker)
+local AnimationScheduler = require(Modules.AnimationScheduler)
 local Bucket = require(Modules.Bucket)
-local Signal = require(Modules.Signal)
 local IsValueChanged = require(Modules.IsValueChanged)
-local Symbol = require(Modules.Symbol)
-local UpdateSignals = require(Modules.UpdateSignals)
+
+-- Constants
+const EPSILON = 0.001
 
 local function GetPositionAndVelocity(oldPosition : number, oldVelocity : number, target : number, dampening : any, speed : any, timeStarted : number) : (number, number)
 	local Dampening = (dampening :: any) :: number
@@ -48,20 +46,9 @@ local function GetPositionAndVelocity(oldPosition : number, oldVelocity : number
 		Sine = math.exp((-Dampening + HighSpeedTime) * TimeValue) / (2 * HighSpeedTime) - math.exp((-Dampening - HighSpeedTime) * TimeValue) / (2 * HighSpeedTime)
 	end
 
-	local Value0 = {
-		HighSpeedTime * Cosine + Dampening * Sine,
-		1 - (HighSpeedTime * Cosine + Dampening * Sine),
-		Sine / Speed,
-	}
-
-	local Value1 = {
-		-Speed * Sine,
-		Speed * Sine,
-		HighSpeedTime * Cosine - Dampening * Sine,
-	}
-
-	local Position = Value0[1] * oldPosition + Value0[2] * target + Value0[3] * oldVelocity
-	local Velocity = Value1[1] * oldPosition + Value1[2] * target + Value1[3] * oldVelocity
+	local PositionWeight = HighSpeedTime * Cosine + Dampening * Sine
+	local Position = PositionWeight * oldPosition + (1 - PositionWeight) * target + (Sine / Speed) * oldVelocity
+	local Velocity = -Speed * Sine * oldPosition + Speed * Sine * target + (HighSpeedTime * Cosine - Dampening * Sine) * oldVelocity
 
 	return Position, Velocity
 end
@@ -86,37 +73,20 @@ return function(value : any, speed : any, dampening : any)
 	local CurrentTarget = GetValue(value)
 	local ValueType = typeof(CurrentTarget)
 	local UnpackedSprings = ConvertValueToUnpackedSprings(CurrentTarget)
+	local IsAnimatable = next(UnpackedSprings) ~= nil
+	local PackedValues = {}
 	local BucketInstance = Bucket.new()
-	local AttachedSignal = Signal.new()
 	local CurrentValue = CurrentTarget
 	local LastValue = CurrentTarget
-	local IsSleeping = false
+	local IsSleeping = true
 	local ActiveValue : any
-	local FrameConnection = nil
 
-	-- PreRender is connected only while the spring is moving.
-	local function DisconnectFrame()
-		local Connection = FrameConnection
-
-		if Connection == nil then
-			return
+	-- Returns true once every component has settled, which puts the spring to sleep.
+	local function Step() : boolean
+		if BucketInstance == nil or UnpackedSprings == nil then
+			return true
 		end
 
-		FrameConnection = nil
-
-		if BucketInstance ~= nil then
-			BucketInstance:Remove(Connection)
-		end
-
-		Connection:Disconnect()
-	end
-
-	local function Step()
-		if IsSleeping or BucketInstance == nil or UnpackedSprings == nil then
-			return
-		end
-
-		local PackedValues = {}
 		local CurrentDampening = GetValue(dampening)
 		local CurrentSpeed = GetValue(speed)
 		local IsSettled = true
@@ -161,129 +131,167 @@ return function(value : any, speed : any, dampening : any)
 
 		LastValue = CurrentValue
 
-		if IsSleeping then
-			DisconnectFrame()
-		end
-	end
-
-	local function ConnectFrame()
-		if FrameConnection ~= nil or BucketInstance == nil then
-			return
-		end
-
-		FrameConnection = UpdateSignals.OnFramePreUpdate:Connect(Step)
-		BucketInstance:Add(FrameConnection)
+		return IsSettled
 	end
 
 	local function Wake()
+		if not IsAnimatable or BucketInstance == nil then
+			return
+		end
+
 		IsSleeping = false
-		ConnectFrame()
+		AnimationScheduler.Add(Step)
 	end
 
-	local SpringObject = {
-		__SEAM_OBJECT = Symbol.new("Spring"),
-		AttachedToInstance = AttachedSignal,
-	}
+	local function Publish(nextValue : any)
+		if not IsValueChanged(CurrentValue, nextValue) then
+			return
+		end
 
-	function SpringObject.Destroy()
+		CurrentValue = nextValue
+		LastValue = nextValue
+		Graph.Notify(ActiveValue)
+	end
+
+	local function Get() : any
+		return CurrentValue
+	end
+
+	local function Set(_, newValue : any)
+		if not IsAnimatable then
+			Publish(newValue)
+			return
+		end
+
+		local UnpackedNewValue = ValuePacker.UnpackValue(newValue, ValueType)
+
+		for index, thisSpring in UnpackedSprings do
+			local _, Velocity = GetPositionAndVelocity(thisSpring.StartingPosition, thisSpring.Velocity, thisSpring.Target, GetValue(dampening), GetValue(speed), thisSpring.StartingTime)
+
+			thisSpring.StartingPosition = UnpackedNewValue[index]
+			thisSpring.Velocity = Velocity
+			thisSpring.StartingTime = os.clock()
+		end
+
+		Wake()
+	end
+
+	local function SetTarget(_, newTarget : any)
+		CurrentTarget = GetValue(newTarget)
+
+		if not IsAnimatable then
+			Publish(CurrentTarget)
+			return
+		end
+
+		local UnpackedNewValue = ValuePacker.UnpackValue(CurrentTarget, ValueType)
+
+		if IsSleeping then
+			local IsSameTarget = true
+
+			for index, thisSpring in UnpackedSprings do
+				if thisSpring.Target ~= UnpackedNewValue[index] then
+					IsSameTarget = false
+					break
+				end
+			end
+
+			-- A resting spring told to stay where it is has nothing to animate.
+			if IsSameTarget then
+				return
+			end
+		end
+
+		for index, thisSpring in UnpackedSprings do
+			local Position, Velocity = GetPositionAndVelocity(thisSpring.StartingPosition, thisSpring.Velocity, thisSpring.Target, GetValue(dampening), GetValue(speed), thisSpring.StartingTime)
+
+			thisSpring.StartingPosition = Position
+			thisSpring.Velocity = Velocity
+			thisSpring.StartingTime = os.clock()
+			thisSpring.Target = UnpackedNewValue[index]
+		end
+
+		Wake()
+	end
+
+	local function GetVelocity() : any
+		local VelocityValues = {}
+
+		for index, thisSpring in UnpackedSprings do
+			local _, Velocity = GetPositionAndVelocity(thisSpring.StartingPosition, thisSpring.Velocity, thisSpring.Target, GetValue(dampening), GetValue(speed), thisSpring.StartingTime)
+
+			VelocityValues[index] = Velocity
+		end
+
+		return ValuePacker.PackValue(VelocityValues, ValueType)
+	end
+
+	local function SetVelocity(_, newVelocity : any)
+		local UnpackedNewValue = ValuePacker.UnpackValue(newVelocity, ValueType)
+
+		for index, thisSpring in UnpackedSprings do
+			local Position, _ = GetPositionAndVelocity(thisSpring.StartingPosition, thisSpring.Velocity, thisSpring.Target, GetValue(dampening), GetValue(speed), thisSpring.StartingTime)
+
+			thisSpring.Velocity = UnpackedNewValue[index]
+			thisSpring.StartingPosition = Position
+			thisSpring.StartingTime = os.clock()
+		end
+
+		Wake()
+	end
+
+	local function GetSpeed() : any
+		return speed
+	end
+
+	local function SetSpeed(_, newSpeed : any)
+		speed = newSpeed
+
+		-- Only a moving spring changes course when its constants change.
+		if not IsSleeping then
+			Wake()
+		end
+	end
+
+	local function GetDampening() : any
+		return dampening
+	end
+
+	local function SetDampening(_, newDampening : any)
+		dampening = newDampening
+
+		if not IsSleeping then
+			Wake()
+		end
+	end
+
+	local function Destroy()
+		AnimationScheduler.Remove(Step)
 		UnpackedSprings = nil
 		BucketInstance:Destroy()
 		BucketInstance = nil
 	end
 
-	ActiveValue = setmetatable({
+	ActiveValue = {
 		__SEAM_STATE = true,
-	}, {
-		__call = function(self, object, index)
-			AttachedSignal:Fire(object)
-
-			BucketInstance:Add(StateManager.AttachStateToObject(object, {
-				Value = function()
-					return self.Value
-				end,
-
-				Source = self,
-
-				PropertyName = index,
-			}))
-
-			return ActiveValue
-		end,
-		
-		__index = function(_, index)
-			if index == "Value" then
-				return CurrentValue
-			elseif index == "Velocity" then
-				local PackedValues = {}
-
-				for thisIndex, thisSpring in UnpackedSprings do
-					local _, Velocity = GetPositionAndVelocity(thisSpring.StartingPosition, thisSpring.Velocity, thisSpring.Target, GetValue(dampening), GetValue(speed), thisSpring.StartingTime)
-
-					PackedValues[thisIndex] = Velocity
-				end
-
-				return ValuePacker.PackValue(PackedValues, ValueType)
-			elseif index == "Speed" then
-				return speed
-			elseif index == "Dampening" then
-				return dampening
-			end
-
-			return SpringObject[index]
-		end,
-
-		__newindex = function(_, index, newValue)
-			if index == "Target" then
-				Wake()
-				CurrentTarget = GetValue(newValue)
-
-				local UnpackedNewValue = ValuePacker.UnpackValue(CurrentTarget, ValueType)
-
-				for thisIndex, thisSpring in UnpackedSprings do
-					local Position, Velocity = GetPositionAndVelocity(thisSpring.StartingPosition, thisSpring.Velocity, thisSpring.Target, GetValue(dampening), GetValue(speed), thisSpring.StartingTime)
-
-					thisSpring.StartingPosition = Position
-					thisSpring.Velocity = Velocity
-					thisSpring.StartingTime = os.clock()
-					thisSpring.Target = UnpackedNewValue[thisIndex]
-				end
-			elseif index == "Value" then
-				Wake()
-				local UnpackedNewValue = ValuePacker.UnpackValue(newValue, ValueType)
-
-				for thisIndex, thisSpring in UnpackedSprings do
-					local _, Velocity = GetPositionAndVelocity(thisSpring.StartingPosition, thisSpring.Velocity, thisSpring.Target, GetValue(dampening), GetValue(speed), thisSpring.StartingTime)
-
-					thisSpring.StartingPosition = UnpackedNewValue[thisIndex]
-					thisSpring.Velocity = Velocity
-					thisSpring.StartingTime = os.clock()
-				end
-			elseif index == "Dampening" then
-				Wake()
-				dampening = newValue
-			elseif index == "Speed" then
-				Wake()
-				speed = newValue
-			elseif index == "Velocity" then
-				Wake()
-				local UnpackedNewValue = ValuePacker.UnpackValue(newValue, ValueType)
-
-				for thisIndex, thisSpring in UnpackedSprings do
-					local Position, _ = GetPositionAndVelocity(thisSpring.StartingPosition, thisSpring.Velocity, thisSpring.Target, GetValue(dampening), GetValue(speed), thisSpring.StartingTime)
-
-					thisSpring.Velocity = UnpackedNewValue[thisIndex]
-					thisSpring.StartingPosition = Position
-					thisSpring.StartingTime = os.clock()
-				end
-			end
-		end,
-	})
+		__SEAM_OBJECT = "Spring",
+		__SEAM_BUCKET = BucketInstance,
+		Get = Get,
+		Set = Set,
+		SetTarget = SetTarget,
+		GetVelocity = GetVelocity,
+		SetVelocity = SetVelocity,
+		GetSpeed = GetSpeed,
+		SetSpeed = SetSpeed,
+		GetDampening = GetDampening,
+		SetDampening = SetDampening,
+		Bind = StateManager.Bind,
+		Destroy = Destroy,
+	}
 
 	if typeof(value) == "table" and value.__SEAM_OBJECT then
-		value(ActiveValue, "Target")
+		value:Bind(ActiveValue, "Target")
 	end
-
-	ConnectFrame()
 
 	return ActiveValue
 end
