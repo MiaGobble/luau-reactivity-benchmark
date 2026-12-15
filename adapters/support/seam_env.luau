@@ -3,14 +3,31 @@
 -- Headless stand-ins for the Roblox globals Seam touches while loading and firing signals.
 -- Luau gives every module its own environment, so `assemble.py` injects these into the rewritten
 -- sources. `task.spawn` resumes immediately, matching Roblox until the first yield, and rethrows
--- so an effect error fails the run instead of only being printed. Seam never defers, so `defer`
--- and `delay` resume immediately too.
+-- so an effect error fails the run instead of only being printed. Experimental never defers. Seam dev
+-- and 1.1.0 defer signal handlers, so `defer` and `delay` queue until an adapter calls `flush`.
+
+local deferred: { { n: number, [number]: any } } = {}
 
 local function resume(fnOrThread: any, ...: any)
 	local co = if type(fnOrThread) == "thread" then fnOrThread else coroutine.create(fnOrThread)
 	local ok, err: any = coroutine.resume(co, ...)
 	if not ok then
 		error(err, 0)
+	end
+end
+
+local function enqueue(fn: any, ...: any)
+	table.insert(deferred, table.pack(fn, ...))
+end
+
+-- Runs everything deferred so far, including work those callbacks defer in turn.
+local function flush()
+	while deferred[1] ~= nil do
+		local pending = deferred
+		deferred = {}
+		for _, packed in pending do
+			resume(packed[1], table.unpack(packed, 2, packed.n))
+		end
 	end
 end
 
@@ -59,9 +76,9 @@ local game = {
 
 local task = {
 	spawn = resume,
-	defer = resume,
+	defer = enqueue,
 	delay = function(_seconds: number, fn: any, ...: any)
-		resume(fn, ...)
+		enqueue(fn, ...)
 	end,
 	cancel = function(co: any)
 		if type(co) == "thread" and coroutine.status(co) ~= "dead" then
@@ -73,4 +90,5 @@ local task = {
 return {
 	game = game,
 	task = task,
+	flush = flush,
 }

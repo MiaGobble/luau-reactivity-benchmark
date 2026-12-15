@@ -5,8 +5,10 @@ package's Rojo tree, re-points cross-package shims under `Packages/_Index`, and 
 aliases (`@<name>` and `@<name>.<Child>`). Re-runs automatically when `wally.toml`, `wally.lock`, or this
 script changes.
 
-Seam is the `vendor/seam` submodule (`experimental` branch). `assemble.py` copies `vendor/seam/src`
-to `.headless/seam`, rewrites it the same way, and aliases it as `@seam`.
+Seam is benchmarked at three versions. Two are submodules: `vendor/seam` (`experimental`, aliased `@seam`)
+and `vendor/seam-dev` (`dev`, aliased `@seam_dev`). Each `src` is copied to `.headless/<alias>`, rewritten the
+same way, and given headless `game` / `task` locals. The published release is the Wally dependency `seam11`
+(`miagobble/seam@1.1.0`), rewritten with the other packages and then given the same locals.
 """
 
 from __future__ import annotations
@@ -28,15 +30,19 @@ PACKAGES = ROOT / "Packages"
 INDEX = PACKAGES / "_Index"
 LUAURC = ROOT / ".luaurc"
 STAMP = PACKAGES / ".headless"  # wally install wipes Packages/
-VENDOR_SEAM = ROOT / "vendor" / "seam"
-VENDOR_SEAM_SRC = VENDOR_SEAM / "src"
 HEADLESS = ROOT / ".headless"
-HEADLESS_SEAM = HEADLESS / "seam"
-SEAM_STAMP = HEADLESS / "seam.stamp"
-SEAM_ALIAS = "seam"
-# Vendored dev has no Wally shim, so the chart hero would otherwise be the bare adapter name.
+SEAM_WALLY_SCOPE = "miagobble"
+SEAM_WALLY_NAME = "seam"
+
+# Vendored Seam checkouts, by alias: (submodule folder, branch). Each is rewritten to `.headless/<alias>`.
+VENDORED_SEAMS: dict[str, tuple[str, str]] = {
+    "seam": ("seam", "experimental"),
+    "seam_dev": ("seam-dev", "dev"),
+}
+# Vendored trees have no Wally shim, so the chart would otherwise show the bare adapter name.
 VENDORED_META: dict[str, tuple[str, str, str]] = {
-    "seam": ("miagobble/seam", "experimental", "https://github.com/MiaGobble/Seam/tree/experimental"),
+    alias: ("miagobble/seam", branch, f"https://github.com/MiaGobble/Seam/tree/{branch}")
+    for alias, (_, branch) in VENDORED_SEAMS.items()
 }
 SEAM_ENV_ALIAS = "seam_env"
 SEAM_ENV = ROOT / "adapters" / "support" / "seam_env"
@@ -518,9 +524,21 @@ def _hash_tree(root: Path) -> str:
     return digest.hexdigest()
 
 
-def _seam_alias() -> str:
-    """Return the `.luaurc` path for `@seam`. `.headless` starts with a dot, so `_rel` would skip `./`."""
-    rel = os.path.relpath(HEADLESS_SEAM, ROOT).replace(os.sep, "/")
+def _vendor_src(alias: str) -> Path:
+    return ROOT / "vendor" / VENDORED_SEAMS[alias][0] / "src"
+
+
+def _headless_dir(alias: str) -> Path:
+    return HEADLESS / alias
+
+
+def _seam_stamp(alias: str) -> Path:
+    return HEADLESS / f"{alias}.stamp"
+
+
+def _seam_alias(alias: str) -> str:
+    """Return the `.luaurc` path for `@<alias>`. `.headless` starts with a dot, so `_rel` would skip `./`."""
+    rel = os.path.relpath(_headless_dir(alias), ROOT).replace(os.sep, "/")
     if rel.startswith("./") or rel.startswith("../"):
         return rel
     return "./" + rel
@@ -538,12 +556,13 @@ def _read_aliases() -> dict[str, str]:
     return {str(key): str(value) for key, value in raw.items()}
 
 
-def _seam_current() -> bool:
+def _seam_current(alias: str) -> bool:
     try:
+        stamp = _seam_stamp(alias)
         return (
-            SEAM_STAMP.is_file()
-            and SEAM_STAMP.read_text(encoding="utf-8").strip() == _hash_tree(VENDOR_SEAM_SRC)
-            and HEADLESS_SEAM.is_dir()
+            stamp.is_file()
+            and stamp.read_text(encoding="utf-8").strip() == _hash_tree(_vendor_src(alias))
+            and _headless_dir(alias).is_dir()
         )
     except OSError:
         return False
@@ -581,30 +600,38 @@ def _seam_env_alias() -> str:
     return "./" + rel
 
 
-def prepare_seam() -> None:
-    """Copy `vendor/seam/src` to `.headless/seam` and rewrite its instance requires."""
-    if not VENDOR_SEAM_SRC.is_dir():
-        sys.exit("error: vendor/seam/src is missing. Run `git submodule update --init vendor/seam`.")
-    if HEADLESS_SEAM.exists():
-        shutil.rmtree(HEADLESS_SEAM)
+def _require_vendor_src(alias: str) -> Path:
+    src = _vendor_src(alias)
+    if not src.is_dir():
+        folder = VENDORED_SEAMS[alias][0]
+        sys.exit(f"error: vendor/{folder}/src is missing. Run `git submodule update --init vendor/{folder}`.")
+    return src
+
+
+def prepare_seam(alias: str) -> None:
+    """Copy one vendored Seam `src` to `.headless/<alias>` and rewrite its instance requires."""
+    src = _require_vendor_src(alias)
+    target = _headless_dir(alias)
+    if target.exists():
+        shutil.rmtree(target)
     HEADLESS.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(VENDOR_SEAM_SRC, HEADLESS_SEAM)
-    rewritten = _convert_tree({(): str(HEADLESS_SEAM)})
-    injected = _inject_seam_env(HEADLESS_SEAM)
-    print(f"  @{SEAM_ALIAS}: {rewritten} instance-require(s) rewritten, {injected} module(s) given headless globals")
-    SEAM_STAMP.write_text(_hash_tree(VENDOR_SEAM_SRC) + "\n", encoding="utf-8")
+    shutil.copytree(src, target)
+    rewritten = _convert_tree({(): str(target)})
+    injected = _inject_seam_env(target)
+    print(f"  @{alias}: {rewritten} instance-require(s) rewritten, {injected} module(s) given headless globals")
+    _seam_stamp(alias).write_text(_hash_tree(src) + "\n", encoding="utf-8")
 
 
 def ensure_seam() -> None:
-    """Rewrite Seam when `vendor/seam/src` or this script changes, and keep `@seam` in `.luaurc`."""
-    if not VENDOR_SEAM_SRC.is_dir():
-        sys.exit("error: vendor/seam/src is missing. Run `git submodule update --init vendor/seam`.")
-    if not _seam_current():
-        print("seam sources not assembled (or out of date), rewriting", file=sys.stderr)
-        prepare_seam()
+    """Rewrite each vendored Seam when its `src` or this script changes, and keep its alias in `.luaurc`."""
     aliases = _read_aliases()
     merged = dict(aliases)
-    merged[SEAM_ALIAS] = _seam_alias()
+    for alias in VENDORED_SEAMS:
+        _require_vendor_src(alias)
+        if not _seam_current(alias):
+            print(f"{alias} sources not assembled (or out of date), rewriting", file=sys.stderr)
+            prepare_seam(alias)
+        merged[alias] = _seam_alias(alias)
     merged[SEAM_ENV_ALIAS] = _seam_env_alias()
     if merged != aliases:
         write_json(LUAURC, {"aliases": dict(sorted(merged.items()))})
@@ -623,6 +650,9 @@ def assemble() -> None:
         name = os.path.splitext(os.path.basename(shim))[0]
         mounts = _mounts(target[3])
         print(f"  @{name}: {_convert_tree(mounts)} instance-require(s) rewritten")
+        if (target[0], target[1]) == (SEAM_WALLY_SCOPE, SEAM_WALLY_NAME):
+            injected = _inject_seam_env(Path(mounts[()]))
+            print(f"  @{name}: {injected} module(s) given headless globals")
         converted.add(mounts[()])
         for inst, src in mounts.items():
             if inst == PARENT_CONTAINER:
