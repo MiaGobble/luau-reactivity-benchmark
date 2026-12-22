@@ -3,7 +3,7 @@
 -- Headless stand-ins for the Roblox globals Seam touches while loading and firing signals.
 -- Luau gives every module its own environment, so `assemble.py` injects these into the rewritten
 -- sources. `task.spawn` resumes immediately, matching Roblox until the first yield, and rethrows
--- so an effect error fails the run instead of only being printed. Seam dev and 1.1.0 defer signal
+-- so an effect error fails the run instead of only being printed. Seam 1.1.0 defers signal
 -- handlers, so `defer` and `delay` queue until an adapter calls `flush`.
 
 local deferred: { { n: number, [number]: any } } = {}

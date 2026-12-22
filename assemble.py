@@ -5,10 +5,10 @@ package's Rojo tree, re-points cross-package shims under `Packages/_Index`, and 
 aliases (`@<name>` and `@<name>.<Child>`). Re-runs automatically when `wally.toml`, `wally.lock`, or this
 script changes.
 
-Seam is benchmarked at two versions. The `dev` branch is the submodule `vendor/seam-dev`, aliased `@seam_dev`.
-Its `src` is copied to `.headless/seam_dev`, rewritten the same way, and given headless `game` / `task` locals.
-The published release is the Wally dependency `seam11` (`miagobble/seam@1.1.0`), rewritten with the other
-packages and then given the same locals.
+Seam is benchmarked at three versions. The published 1.1.0 and 2.0 are the Wally dependencies `seam11` and
+`seam2`, rewritten with the other packages and then given headless `game` / `task` locals. The unreleased 2.1 is
+the `dev` branch submodule `vendor/seam-dev`, aliased `@seam_dev`. Its `src` is copied to `.headless/seam_dev`
+and rewritten the same way.
 """
 
 from __future__ import annotations
@@ -34,14 +34,14 @@ HEADLESS = ROOT / ".headless"
 SEAM_WALLY_SCOPE = "miagobble"
 SEAM_WALLY_NAME = "seam"
 
-# Vendored Seam checkouts, by alias: (submodule folder, branch). Each is rewritten to `.headless/<alias>`.
-VENDORED_SEAMS: dict[str, tuple[str, str]] = {
-    "seam_dev": ("seam-dev", "dev"),
+# Vendored Seam checkouts, by alias: (submodule folder, branch, version). Each is rewritten to `.headless/<alias>`.
+VENDORED_SEAMS: dict[str, tuple[str, str, str]] = {
+    "seam_dev": ("seam-dev", "dev", "2.1"),
 }
 # Vendored trees have no Wally shim, so the chart would otherwise show the bare adapter name.
 VENDORED_META: dict[str, tuple[str, str, str]] = {
-    alias: ("miagobble/seam", branch, f"https://github.com/MiaGobble/Seam/tree/{branch}")
-    for alias, (_, branch) in VENDORED_SEAMS.items()
+    alias: ("miagobble/seam", version, f"https://github.com/MiaGobble/Seam/tree/{branch}")
+    for alias, (_, branch, version) in VENDORED_SEAMS.items()
 }
 SEAM_ENV_ALIAS = "seam_env"
 SEAM_ENV = ROOT / "adapters" / "support" / "seam_env"
