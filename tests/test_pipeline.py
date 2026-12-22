@@ -31,9 +31,9 @@ def _srgb_luminance(hex_color: str) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
-def _contrast_against_white(hex_color: str) -> float:
-    lum = _srgb_luminance(hex_color)
-    return (1.0 + 0.05) / (lum + 0.05)
+def _contrast(a: str, b: str) -> float:
+    darker, lighter = sorted((_srgb_luminance(a), _srgb_luminance(b)))
+    return (lighter + 0.05) / (darker + 0.05)
 
 
 class AssembleTests(unittest.TestCase):
@@ -264,17 +264,11 @@ class ChartTests(unittest.TestCase):
         self.assertIsNotNone(z_geo["a"])
         self.assertIsNotNone(z_geo["b"])
 
-    def test_rainbow_contrast_against_white_meets_wcag_aa(self) -> None:
-        for n in range(1, 11):
-            for color in chart.rainbow(n):
-                ratio = _contrast_against_white(color)
-                self.assertGreaterEqual(
-                    ratio,
-                    4.5,
-                    msg=f"color {color} (n={n}) has contrast {ratio:.2f} < 4.5 against #FFFFFF",
-                )
+    def test_bar_ink_contrast_meets_wcag_aa(self) -> None:
+        for fill, ink in ((chart.SEAM_FILL, chart.SEAM_INK), (chart.LIBRARY_FILL, chart.LIBRARY_INK)):
+            self.assertGreaterEqual(_contrast(fill, ink), 4.5, msg=f"{ink} on {fill}")
 
-    def test_svg_validity_grid_bounds_dark_dnf_and_gha_header(self) -> None:
+    def test_svg_validity_grid_bounds_and_forced_dark_theme(self) -> None:
         rows = [
             {
                 "framework": "flux",
@@ -300,39 +294,34 @@ class ChartTests(unittest.TestCase):
             "fusion": {"N": 20000, "liveKB": 14000.0, "bytesPerNode": 239.0, "retainedKB": 180.0, "steadyKB": 1.0},
         }
 
-        for gha in (False, True):
-            full_svg, small_svg, _ = chart.render_svg_pair(rows, mem, flag="-O2", in_gha=gha, luau_version="0.746")
-            full_root = ET.fromstring(full_svg)
-            small_root = ET.fromstring(small_svg)
-            self.assertTrue(full_root.tag.endswith("svg"))
-            self.assertTrue(small_root.tag.endswith("svg"))
-            self.assertIn("normalized per row", full_svg)
-            self.assertIn("labeled", full_svg)
-            self.assertIn("relative time (lower is faster)", full_svg)
-            self.assertNotIn("lower is faster →", full_svg)
-            self.assertIn("out of memory", full_svg)
-            self.assertIn("@media (prefers-color-scheme:dark)", full_svg)
-            self.assertIn(".dnfbg{fill:#2b1517}", full_svg)
-            if gha:
-                self.assertIn(".bg{fill:none}", full_svg)
-                self.assertNotIn('fill="transparent"', full_svg)
-                self.assertIn('y="24" font-size="23"', full_svg)
+        full_svg, small_svg, _ = chart.render_svg_pair(rows, mem, flag="-O2", luau_version="0.746")
+        full_root = ET.fromstring(full_svg)
+        small_root = ET.fromstring(small_svg)
+        self.assertTrue(full_root.tag.endswith("svg"))
+        self.assertTrue(small_root.tag.endswith("svg"))
+        self.assertIn("normalized per row", full_svg)
+        self.assertIn("labeled", full_svg)
+        self.assertIn("relative time (lower is faster)", full_svg)
+        self.assertNotIn("lower is faster →", full_svg)
+        self.assertIn("out of memory", full_svg)
+        self.assertIn(".bg{fill:#121212}", full_svg)
+        self.assertNotIn("prefers-color-scheme", full_svg)
 
-            # Verify gridlines terminate above `build retained` / `steady retained`.
-            ns = {"svg": "http://www.w3.org/2000/svg"}
-            grid_y2s = [
-                float(line.attrib["y2"])
-                for line in full_root.findall(".//svg:line", ns)
-                if line.attrib.get("class") in ("grid", "gridkey")
-            ]
-            build_retained_ys = [
-                float(text.attrib["y"])
-                for text in full_root.findall(".//svg:text", ns)
-                if "".join(text.itertext()) == "build retained"
-            ]
-            self.assertTrue(grid_y2s)
-            self.assertEqual(len(build_retained_ys), 1)
-            self.assertLess(max(grid_y2s), build_retained_ys[0])
+        # Verify gridlines terminate above `build retained` / `steady retained`.
+        ns = {"svg": "http://www.w3.org/2000/svg"}
+        grid_y2s = [
+            float(line.attrib["y2"])
+            for line in full_root.findall(".//svg:line", ns)
+            if line.attrib.get("class") in ("grid", "gridkey")
+        ]
+        build_retained_ys = [
+            float(text.attrib["y"])
+            for text in full_root.findall(".//svg:text", ns)
+            if "".join(text.itertext()) == "build retained"
+        ]
+        self.assertTrue(grid_y2s)
+        self.assertEqual(len(build_retained_ys), 1)
+        self.assertLess(max(grid_y2s), build_retained_ys[0])
 
     def test_memory_retention_bars_scale_against_leanest_live_kb(self) -> None:
         rows = [
@@ -345,7 +334,7 @@ class ChartTests(unittest.TestCase):
             "b": {"N": 20000, "liveKB": 36000.0, "bytesPerNode": 600.0, "retainedKB": 4000.0, "steadyKB": 6000.0},
             "c": {"N": 20000, "liveKB": 48000.0, "bytesPerNode": 800.0, "retainedKB": 30000.0, "steadyKB": 0.0},
         }
-        full_svg, _, _ = chart.render_svg_pair(rows, mem, flag="-O2", in_gha=False, luau_version="0.746")
+        full_svg, _, _ = chart.render_svg_pair(rows, mem, flag="-O2", luau_version="0.746")
         root = ET.fromstring(full_svg)
 
         def group_bars_and_labels(label: str) -> list[tuple[ET.Element, str]]:
@@ -380,7 +369,7 @@ class ChartTests(unittest.TestCase):
             "b": {"N": 20000, "bytesPerNode": 600.0, "retainedKB": 6000.0, "steadyKB": 12000.0},
             "c": {"N": 20000, "bytesPerNode": 800.0, "retainedKB": 0.0, "steadyKB": 0.0},
         }
-        fallback_svg, _, _ = chart.render_svg_pair(rows, mem_no_live, flag="-O2", in_gha=False, luau_version="0.746")
+        fallback_svg, _, _ = chart.render_svg_pair(rows, mem_no_live, flag="-O2", luau_version="0.746")
         fb_root = ET.fromstring(fallback_svg)
         fb_elems = list(fb_root.iter())
         fb_idx = next(
@@ -398,7 +387,7 @@ class ChartTests(unittest.TestCase):
             {"framework": "flux", "suite": "kairo", "test": "deep", "status": "ok", "seconds": 0.002, "cap": 0.16},
             {"framework": "fusion", "suite": "kairo", "test": "deep", "status": "oom", "seconds": None, "cap": 0.16},
         ]
-        full_svg, small_svg, _ = chart.render_svg_pair(rows, {}, flag="-O2", in_gha=False, luau_version="0.746")
+        full_svg, small_svg, _ = chart.render_svg_pair(rows, {}, flag="-O2", luau_version="0.746")
         self.assertIn("DNF charged the 8s per-run deadline", full_svg)
         self.assertIn("DNF charged the 8s per-run deadline", small_svg)
         self.assertNotIn("0.16s per-run deadline", full_svg)

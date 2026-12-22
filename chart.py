@@ -8,6 +8,7 @@ from existing JSON results.
 from __future__ import annotations
 
 import argparse
+import copy
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 import html
@@ -37,9 +38,9 @@ DNF_REASON: dict[str, str] = {
 SUITE_TITLES: dict[str, tuple[str, str]] = {
     "kairo": ("kairo", "propagation patterns"),
     "cellx": ("cellx", "interlinked layer lattice"),
-    "dynamic": ("dynamic graph", "static + runtime-varying dependencies"),
+    "dynamic": ("Dynamic graph", "static + runtime-varying dependencies"),
     "sbench": ("sbench", "create / update throughput"),
-    "gc": ("teardown & GC", "dispose cost, reclaim time, and live-graph tracing time"),
+    "gc": ("Teardown & GC", "dispose cost, reclaim time, and live-graph tracing time"),
 }
 SUITE_UNITS: dict[str, int] = {
     "kairo": 50,
@@ -54,7 +55,12 @@ TICKS = (1, 2, 4, 6, 8, 10)
 BAR_H = 14
 BAR_GAP = 4
 GROUP_PAD = 9
-SUITE_HEAD = 30
+PANEL_X = 8
+PANEL_HEAD = 84
+PANEL_GAP = 16
+PANEL_PAD = 8
+TIME_AXIS = "relative time (lower is faster)"
+SIZE_AXIS = "relative size (lower is leaner)"
 HERO_BAR_H = 22
 HERO_GAP = 7
 
@@ -62,15 +68,23 @@ RowKey = tuple[str, str]
 GroupedRows = dict[RowKey, dict[str, dict[str, Any]]]
 
 
+# Palette of https://seam.igottic.com, which is dark only.
+SEAM_FILL = "#dbdbdb"
+SEAM_INK = "#000000"
+LIBRARY_FILL = "#636363"
+LIBRARY_INK = "#ffffff"
+
+
 @dataclass(frozen=True)
 class Layout:
-    in_gha: bool
-    m_t: int
-    m_l: int
-    m_r: int
-    x0: int
-    x1: int
-    plot_w: int
+    m_t: int = 24
+    m_l: int = 24
+    x0: int = 24 + GUTTER
+    x1: int = W - 24
+
+    @property
+    def plot_w(self) -> int:
+        return self.x1 - self.x0
 
     def xrel(self, v: float) -> float:
         return self.x0 + min(v, MAX_REL) / MAX_REL * self.plot_w
@@ -78,55 +92,43 @@ class Layout:
 
 @dataclass
 class Canvas:
-    front: list[str] = field(default_factory=list)
+    panels: list[str] = field(default_factory=list)
     behind: list[str] = field(default_factory=list)
+    grid: list[str] = field(default_factory=list)
+    front: list[str] = field(default_factory=list)
     group_index: int = 0
 
-
-def make_layout(in_gha: bool | None = None) -> Layout:
-    gha = ("GITHUB_ACTIONS" in os.environ) if in_gha is None else in_gha
-    m_t = 8 if gha else 24
-    m_l = 0 if gha else 24
-    m_r = 8 if gha else 24
-    x0 = m_l + GUTTER
-    x1 = W - m_r
-    return Layout(in_gha=gha, m_t=m_t, m_l=m_l, m_r=m_r, x0=x0, x1=x1, plot_w=x1 - x0)
+    def svg(self) -> str:
+        return "".join(self.panels + self.behind + self.grid + self.front)
 
 
-def make_defs(in_gha: bool) -> str:
-    bg_light = ".bg{fill:none}" if in_gha else ".bg{fill:#fff}"
-    bg_dark = "" if in_gha else ".bg{fill:#0d1117}"
+def make_defs() -> str:
     style = (
         "<style>"
-        "text{font-family:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;"
+        "text{font-family:'Roboto',system-ui,-apple-system,'Segoe UI','Helvetica Neue',Arial,sans-serif;"
         "-webkit-font-smoothing:antialiased}"
+        ".serif{font-family:Georgia,'Times New Roman',serif}"
         ".mono{font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace}"
-        f"{bg_light}"
-        ".tt{fill:#11181c}.tm{fill:#697177}.tl{fill:#3a4248}.tw{fill:#fff}"
-        ".grid{stroke:#e6e9ed;stroke-width:1;stroke-dasharray:2 4}"
-        ".gridkey{stroke:#c3cbd2;stroke-width:1}"
-        ".zebra{fill:#11181c;opacity:.022}"
+        ".bg{fill:#121212}"
+        ".panel{fill:#141414;stroke:#fff;stroke-opacity:.06}"
+        ".tt{fill:#e6e6e6}.tl{fill:#c2c2c2}.tm{fill:#8a8a8a}"
+        f".seam{{fill:{SEAM_FILL}}}.seam-ink{{fill:{SEAM_INK}}}"
+        f".library{{fill:{LIBRARY_FILL}}}.library-ink{{fill:{LIBRARY_INK}}}"
+        ".grid{stroke:#fff;stroke-opacity:.06}"
+        ".gridkey{stroke:#fff;stroke-opacity:.2}"
+        ".zebra{fill:#fff;opacity:.025}"
         ".b{font-weight:700}.b6{font-weight:600}"
         ".e{text-anchor:end}.m{text-anchor:middle}"
-        ".o9{opacity:.9}.o7{opacity:.72}"
-        ".lnk{text-decoration:none;text-decoration-thickness:.6px;}"
-        ".lnk:hover{fill:#11181c}"
+        ".o8{opacity:.85}"
+        ".lnk{text-decoration:none}"
+        ".lnk:hover{fill:#fff}"
         ".s95{font-size:9.5px}.s93{font-size:9.3px}.s85{font-size:8.5px}"
-        ".s83{font-size:8.3px}.s11{font-size:11px}.s13{font-size:13px}"
+        ".s83{font-size:8.3px}.s11{font-size:11px}"
         ".s125{font-size:12.5px}"
-        ".dnfbg{fill:#f6e4e3}.dnfln{stroke:#d99b98;stroke-width:2}"
-        ".dnf{fill:#9b1c1c;font-weight:700;paint-order:stroke;stroke:#f6e4e3;"
+        ".dnfbg{fill:#181818}.dnfln{stroke:#2c2c2c;stroke-width:2}"
+        ".dnf{fill:#c2c2c2;font-weight:700;paint-order:stroke;stroke:#181818;"
         "stroke-width:2.6px;stroke-linejoin:round}"
-        ".dnfr{fill:url(#dnf);stroke:#d99b98;stroke-width:.8px}"
-        "@media (prefers-color-scheme:dark){"
-        ".tt{fill:#e6edf3}.tm{fill:#8b949e}.tl{fill:#c3cbd6}"
-        ".grid{stroke:#21262d}.gridkey{stroke:#3a434d}"
-        ".lnk:hover{fill:#e6edf3}"
-        ".zebra{fill:#fff;opacity:.025}"
-        ".dnfbg{fill:#2b1517}.dnfln{stroke:#6e2c30}"
-        ".dnfr{stroke:#6e2c30}.dnf{fill:#ff8e88;stroke:#2b1517}"
-        f"{bg_dark}"
-        "}"
+        ".dnfr{fill:url(#dnf);stroke:#2c2c2c;stroke-width:.8px}"
         "</style>"
     )
     return (
@@ -235,40 +237,12 @@ def fmt_kb(kb: float) -> str:
     return f"{kb:.0f} KB"
 
 
-def _oklch_to_hex(L: float, C: float, H: float) -> str:
-    h = math.radians(H)
-    a, b = C * math.cos(h), C * math.sin(h)
-
-    l_ = L + 0.3963377774 * a + 0.2158037573 * b
-    m_ = L - 0.1055613458 * a - 0.0638541728 * b
-    s_ = L - 0.0894841775 * a - 1.2914855480 * b
-    l, m, s = l_**3, m_**3, s_**3
-
-    r = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
-    g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
-    bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
-
-    def to_srgb(u: float) -> int:
-        u = max(0.0, min(1.0, u))
-        u = 1.055 * u ** (1 / 2.4) - 0.055 if u > 0.0031308 else 12.92 * u
-        return round(max(0.0, min(1.0, u)) * 255)
-
-    return f"#{to_srgb(r):02X}{to_srgb(g):02X}{to_srgb(bl):02X}"
-
-
-def rainbow(n: int, L: float = 0.52, C: float = 0.17) -> list[str]:
-    """Generate `n` perceptual Oklch bar colors with WCAG AA contrast against white text."""
-    if n <= 0:
-        return []
-    return [_oklch_to_hex(L, C, 360.0 * (i / n)) for i in range(n)]
-
-
-def document(body: str, h: float, in_gha: bool) -> str:
+def document(body: str, h: float) -> str:
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{h}" '
         f'viewBox="0 0 {W} {h}" role="img" '
         f'aria-label="Luau reactivity benchmark results, lower is faster">'
-        + make_defs(in_gha)
+        + make_defs()
         + f'<rect x="0" y="0" width="{W}" height="{h}" class="bg"/>'
         + body
         + "</svg>\n"
@@ -278,11 +252,20 @@ def document(body: str, h: float, in_gha: bool) -> str:
 # ---- modular SVG builders --------------------------------------------------------
 
 
-def _draw_bar(canvas: Canvas, layout: Layout, by: float, color: str, rel: float, h: int = BAR_H, rx: int = 3) -> float:
+def _is_seam(fw: str) -> bool:
+    meta = assemble.package_meta(fw)
+    return meta is not None and meta[0] == "miagobble/seam"
+
+
+def _bar_class(fw: str) -> str:
+    return "seam" if _is_seam(fw) else "library"
+
+
+def _draw_bar(canvas: Canvas, layout: Layout, by: float, fw: str, rel: float, h: int = BAR_H) -> float:
     w = max(2.5, layout.xrel(rel) - layout.x0)
     mask = ' mask="url(#capfade)"' if rel > MAX_REL else ""
     canvas.front.append(
-        f'<rect x="{layout.x0}" y="{by}" width="{w:.1f}" height="{h}" rx="{rx}" fill="{color}"{mask}/>'
+        f'<rect x="{layout.x0}" y="{by}" width="{w:.1f}" height="{h}" class="{_bar_class(fw)}"{mask}/>'
     )
     return w
 
@@ -299,20 +282,21 @@ def _draw_bar_label(
 ) -> None:
     cy = by + BAR_H / 2 + 3.3
     extra = f" · {fmt_evals(evals)}" if evals else ""
-    text = f"{fw} {mult} {amount}{extra}" if mult else f"{fw} {amount}{extra}"
-    inside = w > 18 + 4.3 * len(text)
+    label = _fw_label(fw)
+    text = f"{label} {mult} {amount}{extra}" if mult else f"{label} {amount}{extra}"
+    inside = w > 18 + 4.6 * len(text)
     if inside:
         mult_svg = f'<tspan class="b" dx="5">{mult}</tspan>' if mult else ""
         canvas.front.append(
-            f'<text x="{layout.x0 + 9}" y="{cy:.1f}" class="tw s93">'
-            f'<tspan class="o9">{esc(_fw_label(fw))}</tspan>{mult_svg}'
-            f'<tspan class="o7 s83" dx="5">{esc(amount)}{esc(extra)}</tspan></text>'
+            f'<text x="{layout.x0 + 9}" y="{cy:.1f}" class="{_bar_class(fw)}-ink s93">'
+            f'<tspan>{esc(label)}</tspan>{mult_svg}'
+            f'<tspan class="o8 s83" dx="5">{esc(amount)}{esc(extra)}</tspan></text>'
         )
     else:
         mult_svg = f'<tspan class="tt b" dx="5">{mult}</tspan>' if mult else ""
         canvas.front.append(
             f'<text x="{layout.x0 + w + 7:.1f}" y="{cy:.1f}" class="tl s93">'
-            f"<tspan>{esc(_fw_label(fw))}</tspan>{mult_svg}"
+            f"<tspan>{esc(label)}</tspan>{mult_svg}"
             f'<tspan class="tm s83" dx="5">{esc(amount)}{esc(extra)}</tspan></text>'
         )
 
@@ -321,8 +305,8 @@ def _draw_group_head(canvas: Canvas, layout: Layout, gy: float, n: int, label: s
     gh = n * BAR_H + max(0, n - 1) * BAR_GAP
     if canvas.group_index % 2 == 1:
         canvas.behind.append(
-            f'<rect x="{layout.m_l}" y="{gy - 4:.1f}" width="{W - layout.m_l - layout.m_r}" '
-            f'height="{gh + 8:.1f}" rx="4" class="zebra"/>'
+            f'<rect x="{layout.m_l}" y="{gy - 4:.1f}" width="{layout.x1 - layout.m_l}" '
+            f'height="{gh + 8:.1f}" class="zebra"/>'
         )
     canvas.group_index += 1
     canvas.front.append(
@@ -335,48 +319,47 @@ def _draw_group_head(canvas: Canvas, layout: Layout, gy: float, n: int, label: s
     return gh
 
 
-def _draw_section_head(canvas: Canvas, layout: Layout, y: float, title: str, sub: str) -> float:
+def _draw_panel_head(canvas: Canvas, layout: Layout, top: float, title: str, sub: str, axis: str) -> float:
     canvas.front.append(
-        f'<text x="{layout.m_l}" y="{y + 14}" class="tt b s13">{esc(title)}'
-        f'<tspan class="tm s11" font-weight="500" dx="8">{esc(sub)}</tspan></text>'
+        f'<text x="{layout.m_l}" y="{top + 32}" class="tt b6 serif" font-size="21">{esc(title)}</text>'
+        f'<text x="{layout.m_l}" y="{top + 50}" class="tl s11">{esc(sub)}</text>'
+        f'<text x="{layout.x0 - 14}" y="{top + 74}" class="tm e s95">{esc(axis)}</text>'
     )
-    return y + SUITE_HEAD
+    for t in TICKS:
+        canvas.front.append(f'<text x="{layout.xrel(t):.1f}" y="{top + 74}" class="tm mono m s95">{t}×</text>')
+    return top + PANEL_HEAD
 
 
-def _render_grid(layout: Layout, y_top: float, y_bottom: float) -> list[str]:
-    return [
-        f'<line x1="{layout.xrel(t):.1f}" y1="{y_top}" x2="{layout.xrel(t):.1f}" y2="{y_bottom:.1f}" '
-        f'class="{"gridkey" if t == 1 else "grid"}"/>'
+def _draw_panel(canvas: Canvas, layout: Layout, top: float, bottom: float, grid_bottom: float) -> None:
+    canvas.panels.append(
+        f'<rect x="{PANEL_X + 0.5}" y="{top + 0.5}" width="{W - 2 * PANEL_X - 1}" '
+        f'height="{bottom - top - 1:.1f}" class="panel"/>'
+    )
+    canvas.grid.extend(
+        f'<line x1="{layout.xrel(t):.1f}" y1="{top + PANEL_HEAD - 4}" x2="{layout.xrel(t):.1f}" '
+        f'y2="{grid_bottom:.1f}" class="{"gridkey" if t == 1 else "grid"}"/>'
         for t in TICKS
-    ]
+    )
 
 
 def _render_header(canvas: Canvas, layout: Layout, flag: str, luau_version: str | None) -> float:
     canvas.front.append(
-        f'<text x="{layout.m_l}" y="{16 + layout.m_t}" font-size="23" font-weight="800" class="tt">'
+        f'<text x="{PANEL_X}" y="{16 + layout.m_t}" font-size="30" font-weight="900" class="tt serif">'
         "Luau reactivity benchmark</text>"
     )
     luau_label = f"headless luau {esc(luau_version)} " if luau_version else "headless luau "
     canvas.front.append(
-        f'<text x="{layout.m_l}" y="{37 + layout.m_t}" class="tm s125">{luau_label}'
+        f'<text x="{PANEL_X}" y="{40 + layout.m_t}" class="tl s125">{luau_label}'
         f'<tspan class="mono">{esc(flag)}</tspan>'
         " · per-bench process isolation · normalized per row to the fastest (shorter = faster)</text>"
     )
-    y = 60 + layout.m_t
-    for t in TICKS:
-        canvas.front.append(f'<text x="{layout.xrel(t):.1f}" y="{y}" class="tm mono m s95">{t}×</text>')
-    canvas.front.append(
-        f'<text x="{layout.x0 - 14}" y="{y}" class="tm e s95">relative time (lower is faster)</text>'
-    )
-    return y + 6
+    return 60 + layout.m_t
 
 
 def _fw_label(fw: str) -> str:
     """Bar text. The Seam columns share a package name, so show the version."""
     meta = assemble.package_meta(fw)
-    if meta and meta[0] == "miagobble/seam":
-        return f"seam {meta[1]}"
-    return fw
+    return f"seam {meta[1]}" if meta and _is_seam(fw) else fw
 
 
 def _format_hero_name(fw: str) -> str:
@@ -392,23 +375,21 @@ def _format_hero_name(fw: str) -> str:
 def _render_hero(
     canvas: Canvas,
     layout: Layout,
-    axis_top: float,
+    top: float,
     frameworks: Sequence[str],
     geo: dict[str, float | None],
-    colors: dict[str, str],
     complete_rows: int,
     total_rows: int,
     charge: float,
 ) -> float:
-    y = axis_top + 18
-    canvas.front.append(
-        f'<text x="{layout.m_l}" y="{y}" class="tl b s11" letter-spacing="0.5">OVERALL · GEOMETRIC MEAN</text>'
+    y = _draw_panel_head(
+        canvas,
+        layout,
+        top,
+        "Overall",
+        f"geometric mean over {complete_rows} of {total_rows} rows · DNF charged the {charge:g}s per-run deadline",
+        TIME_AXIS,
     )
-    canvas.front.append(
-        f'<text x="{layout.x1}" y="{y}" class="tm e" font-size="10">'
-        f"over {complete_rows} of {total_rows} rows · DNF charged the {charge:g}s per-run deadline</text>"
-    )
-    y += 12
     for fw in frameworks:
         g = geo[fw]
         cy = y + HERO_BAR_H / 2 + 4.5
@@ -417,18 +398,20 @@ def _render_hero(
         )
         if g is None:
             canvas.front.append(
-                f'<rect x="{layout.x0}" y="{y}" width="{layout.plot_w}" height="{HERO_BAR_H}" rx="4" class="dnfr"/>'
+                f'<rect x="{layout.x0}" y="{y}" width="{layout.plot_w}" height="{HERO_BAR_H}" class="dnfr"/>'
                 f'<text x="{layout.x0 + 10}" y="{cy:.1f}" class="dnf s125">DNF</text>'
             )
         else:
-            w = _draw_bar(canvas, layout, y, colors[fw], g, HERO_BAR_H, 4)
+            w = _draw_bar(canvas, layout, y, fw, g, HERO_BAR_H)
             label = f"{g:.2f}×"
             if w > 18 + 7.2 * len(label):
-                canvas.front.append(f'<text x="{layout.x0 + 10}" y="{cy:.1f}" class="tw b s125">{label}</text>')
+                canvas.front.append(f'<text x="{layout.x0 + 10}" y="{cy:.1f}" class="{_bar_class(fw)}-ink b s125">{label}</text>')
             else:
                 canvas.front.append(f'<text x="{layout.x0 + w + 8:.1f}" y="{cy:.1f}" class="tt b s125">{label}</text>')
         y += HERO_BAR_H + HERO_GAP
-    return y
+    bottom = y + PANEL_PAD
+    _draw_panel(canvas, layout, top, bottom, y - 4)
+    return bottom
 
 
 def _render_benchmark_group(
@@ -438,7 +421,6 @@ def _render_benchmark_group(
     key: RowKey,
     group: dict[str, dict[str, Any]],
     frameworks: Sequence[str],
-    colors: dict[str, str],
 ) -> float:
     present = [fw for fw in frameworks if fw in group]
     if not present:
@@ -452,13 +434,13 @@ def _render_benchmark_group(
         if secs is None or best is None:
             reason = DNF_REASON.get(row["status"], str(row["status"]))
             canvas.front.append(
-                f'<rect x="{layout.x0}" y="{by}" width="{layout.plot_w}" height="{BAR_H}" rx="3" class="dnfr"/>'
+                f'<rect x="{layout.x0}" y="{by}" width="{layout.plot_w}" height="{BAR_H}" class="dnfr"/>'
                 f'<text x="{layout.x0 + 9}" y="{by + BAR_H - 3.8:.1f}" '
                 f'class="dnf s93">{esc(_fw_label(fw))} · DNF ({esc(reason)})</text>'
             )
         else:
             rel = _safe_ratio(float(secs), best)
-            w = _draw_bar(canvas, layout, by, colors[fw], rel)
+            w = _draw_bar(canvas, layout, by, fw, rel)
             _draw_bar_label(canvas, layout, by, fw, fmt_mult(rel), fmt_ms(float(secs)), w, row.get("evals"))
         by += BAR_H + BAR_GAP
     return y + gh + GROUP_PAD
@@ -471,20 +453,19 @@ def _render_suites(
     order: Sequence[RowKey],
     data: GroupedRows,
     frameworks: Sequence[str],
-    colors: dict[str, str],
 ) -> float:
     suites: dict[str, list[RowKey]] = {}
     for key in order:
         suites.setdefault(key[0], []).append(key)
 
-    y += 12
-    canvas.front.append(f'<text x="{layout.m_l}" y="{y}" class="tl b s11" letter-spacing="0.5">PER-BENCHMARK</text>')
-    y += 12
     for suite, keys in suites.items():
-        y = _draw_section_head(canvas, layout, y, *SUITE_TITLES.get(suite, (suite, "")))
+        top = y + PANEL_GAP
+        y = _draw_panel_head(canvas, layout, top, *SUITE_TITLES.get(suite, (suite, "")), TIME_AXIS)
         for key in keys:
-            y = _render_benchmark_group(canvas, layout, y, key, data[key], frameworks, colors)
-        y += 8
+            y = _render_benchmark_group(canvas, layout, y, key, data[key], frameworks)
+        bottom = y + PANEL_PAD
+        _draw_panel(canvas, layout, top, bottom, y - GROUP_PAD + 4)
+        y = bottom
     return y
 
 
@@ -523,7 +504,6 @@ def _render_memory_row(
     cap_kb: float | None,
     mem: dict[str, dict[str, Any]],
     present: Sequence[str],
-    colors: dict[str, str],
 ) -> float:
     vals = {fw: mem[fw].get(field_name) for fw in present}
     relative = cap_kb is None
@@ -542,7 +522,7 @@ def _render_memory_row(
         else:
             assert cap_kb is not None
             rel = (v / cap_kb) * MAX_REL if (v is not None and v > 0 and cap_kb > 0) else 0.0
-        w = _draw_bar(canvas, layout, by, colors[fw], rel)
+        w = _draw_bar(canvas, layout, by, fw, rel)
         _draw_bar_label(
             canvas,
             layout,
@@ -562,21 +542,22 @@ def _render_memory(
     y: float,
     mem: dict[str, dict[str, Any]],
     frameworks: Sequence[str],
-    colors: dict[str, str],
-) -> tuple[float, float]:
+) -> float:
     present = [fw for fw in frameworks if fw in mem and isinstance(mem[fw], dict)]
     if not present:
-        return y, y - 4
+        return y
     units = int(mem[present[0]].get("N") or 20000)
     cap_kb = _retention_cap_kb(mem, present, units)
-    y = _draw_section_head(
+    top = y + PANEL_GAP
+    y = _draw_panel_head(
         canvas,
         layout,
-        y,
-        "memory",
+        top,
+        "Memory",
         f"{3 * units // 1000}k-node graph · footprint ×leanest, "
         f"retention scaled to {fmt_kb(cap_kb)} leanest graph (~0 = fully released) · "
         "excluded from the overall geometric mean",
+        SIZE_AXIS,
     )
     grid_bottom = y - 4
     specs: tuple[tuple[str, str, Callable[[float], str], float | None], ...] = (
@@ -585,13 +566,15 @@ def _render_memory(
         ("steady retained", "steadyKB", fmt_kb, cap_kb),
     )
     for rowname, field_name, fmt, row_cap in specs:
-        y = _render_memory_row(canvas, layout, y, rowname, field_name, fmt, row_cap, mem, present, colors)
+        y = _render_memory_row(canvas, layout, y, rowname, field_name, fmt, row_cap, mem, present)
         if row_cap is None:
             grid_bottom = y - GROUP_PAD + 4
-    return y + 8, grid_bottom
+    bottom = y + PANEL_PAD
+    _draw_panel(canvas, layout, top, bottom, grid_bottom)
+    return bottom
 
 
-def _render_footer(layout: Layout, total_h: float, charge: float, detail: bool) -> str:
+def _render_footer(total_h: float, charge: float, detail: bool) -> str:
     noise = "noise is about ±10% even with fastest-of-N and several passes, so treat smaller gaps as ties."
     last = (
         f"evals = computed + effect bodies run per kairo iteration / cellx propagation / dynamic run · run-to-run {noise}"
@@ -599,14 +582,14 @@ def _render_footer(layout: Layout, total_h: float, charge: float, detail: bool) 
         else f"Run-to-run {noise}"
     )
     return (
-        f'<text x="{layout.m_l}" y="{total_h - 39}" class="tm s95">'
+        f'<text x="{PANEL_X}" y="{total_h - 39}" class="tm s95">'
         f'Port of <a href="https://github.com/milomg/js-reactivity-benchmark" class="lnk">'
         "milomg/js-reactivity-benchmark</a> · normalized per row to the fastest "
         "framework (1.0×, shorter = faster) · process-isolated, upstream's warm-ups and fastest-of-N (cellx: mean).</text>"
-        f'<text x="{layout.m_l}" y="{total_h - 25}" class="tm s95">'
+        f'<text x="{PANEL_X}" y="{total_h - 25}" class="tm s95">'
         f"Faded bars exceed {int(MAX_REL)}× (true multiple labeled) · every non-finishing run (DNF) is charged "
         f"the {charge:g}s per-run deadline in the geomean.</text>"
-        f'<text x="{layout.m_l}" y="{total_h - 11}" class="tm s95">{last}</text>'
+        f'<text x="{PANEL_X}" y="{total_h - 11}" class="tm s95">{last}</text>'
     )
 
 
@@ -614,49 +597,31 @@ def render_svg_pair(
     rows: Sequence[dict[str, Any]],
     mem: dict[str, dict[str, Any]],
     flag: str = "-O2",
-    in_gha: bool | None = None,
     luau_version: str | None = None,
 ) -> tuple[str, str, int]:
     """Render `(full_svg, small_svg, total_height)` in memory from parsed rows and memory stats."""
-    layout = make_layout(in_gha)
+    layout = Layout()
     version = os.environ.get("LUAU_VERSION") if luau_version is None else luau_version
     order, data = group_rows(rows)
     geo, complete_rows = geomeans(order, data)
     frameworks = ranked(geo)
-    colors = dict(zip(frameworks, rainbow(len(frameworks))))
     charge = max(
         (float(r["cap"]) * SUITE_UNITS.get(r["suite"], 1) for g in data.values() for r in g.values()),
         default=8.0,
     )
 
-    hero_canvas = Canvas()
-    axis_top = _render_header(hero_canvas, layout, flag, version)
-    hero_bottom = _render_hero(
-        hero_canvas, layout, axis_top, frameworks, geo, colors, complete_rows, len(order), charge
-    )
+    canvas = Canvas()
+    hero_top = _render_header(canvas, layout, flag, version)
+    hero_bottom = _render_hero(canvas, layout, hero_top, frameworks, geo, complete_rows, len(order), charge)
+    full_canvas = copy.deepcopy(canvas)
 
-    small_grid = _render_grid(layout, axis_top + 2, hero_bottom - 4)
     small_h = int(hero_bottom + 60)
-    small_svg = document(
-        "".join(small_grid) + "".join(hero_canvas.front) + _render_footer(layout, small_h, charge, False),
-        small_h,
-        layout.in_gha,
-    )
+    small_svg = document(canvas.svg() + _render_footer(small_h, charge, False), small_h)
 
-    full_canvas = Canvas(front=list(hero_canvas.front), behind=list(hero_canvas.behind))
-    suites_bottom = _render_suites(full_canvas, layout, hero_bottom, order, data, frameworks, colors)
-    final_y, grid_bottom = _render_memory(full_canvas, layout, suites_bottom, mem, frameworks, colors)
-    full_grid = _render_grid(layout, axis_top + 2, grid_bottom)
-
-    total_h = int(final_y + 60)
-    full_svg = document(
-        "".join(full_canvas.behind)
-        + "".join(full_grid)
-        + "".join(full_canvas.front)
-        + _render_footer(layout, total_h, charge, True),
-        total_h,
-        layout.in_gha,
-    )
+    suites_bottom = _render_suites(full_canvas, layout, hero_bottom, order, data, frameworks)
+    memory_bottom = _render_memory(full_canvas, layout, suites_bottom, mem, frameworks)
+    total_h = int(memory_bottom + 60)
+    full_svg = document(full_canvas.svg() + _render_footer(total_h, charge, True), total_h)
     return full_svg, small_svg, total_h
 
 
