@@ -5,10 +5,10 @@ package's Rojo tree, re-points cross-package shims under `Packages/_Index`, and 
 aliases (`@<name>` and `@<name>.<Child>`). Re-runs automatically when `wally.toml`, `wally.lock`, or this
 script changes.
 
-Seam is benchmarked at three versions. Two are submodules: `vendor/seam` (`experimental`, aliased `@seam`)
-and `vendor/seam-dev` (`dev`, aliased `@seam_dev`). Each `src` is copied to `.headless/<alias>`, rewritten the
-same way, and given headless `game` / `task` locals. The published release is the Wally dependency `seam11`
-(`miagobble/seam@1.1.0`), rewritten with the other packages and then given the same locals.
+Seam is benchmarked at two versions. The `dev` branch is the submodule `vendor/seam-dev`, aliased `@seam_dev`.
+Its `src` is copied to `.headless/seam_dev`, rewritten the same way, and given headless `game` / `task` locals.
+The published release is the Wally dependency `seam11` (`miagobble/seam@1.1.0`), rewritten with the other
+packages and then given the same locals.
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ SEAM_WALLY_NAME = "seam"
 
 # Vendored Seam checkouts, by alias: (submodule folder, branch). Each is rewritten to `.headless/<alias>`.
 VENDORED_SEAMS: dict[str, tuple[str, str]] = {
-    "seam": ("seam", "experimental"),
     "seam_dev": ("seam-dev", "dev"),
 }
 # Vendored trees have no Wally shim, so the chart would otherwise show the bare adapter name.

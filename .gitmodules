@@ -1,7 +1,3 @@
-[submodule "vendor/seam"]
-	path = vendor/seam
-	url = https://github.com/MiaGobble/Seam
-	branch = experimental
 [submodule "vendor/seam-dev"]
 	path = vendor/seam-dev
 	url = https://github.com/MiaGobble/Seam

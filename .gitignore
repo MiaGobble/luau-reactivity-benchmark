@@ -2,7 +2,7 @@
 /Packages/
 /.luaurc
 
-# generated: headless rewrite of vendor/seam (rebuilt by assemble.py)
+# generated: headless rewrite of vendor/seam-dev (rebuilt by assemble.py)
 /.headless/
 
 # generated results (benchmark.py)

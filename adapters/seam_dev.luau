@@ -6,7 +6,7 @@ local Types = require("./types")
 -- https://github.com/MiaGobble/Seam/tree/dev
 --
 -- assemble.py copies the submodule's `src` to `@seam_dev` and injects headless `game` / `task`.
--- Dev reads and writes state through `.Value`, where experimental has `Get` and `Set`.
+-- State is read and written through `.Value`.
 
 type Computed = Types.Computed
 type Signal = Types.Signal
