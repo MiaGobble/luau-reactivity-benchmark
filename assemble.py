@@ -43,6 +43,10 @@ VENDORED_META: dict[str, tuple[str, str, str]] = {
     alias: ("miagobble/seam", version, f"https://github.com/MiaGobble/Seam/tree/{branch}")
     for alias, (_, branch, version) in VENDORED_SEAMS.items()
 }
+# Chart versions for Wally adapters whose exact release should not be shown.
+VERSION_LABELS: dict[str, str] = {
+    "seam2": "2.0",
+}
 SEAM_ENV_ALIAS = "seam_env"
 SEAM_ENV = ROOT / "adapters" / "support" / "seam_env"
 SEAM_ENV_PREAMBLE = (
@@ -481,7 +485,7 @@ def package_meta(name: str) -> tuple[str, str, str] | None:
         repo = None
     if not repo:
         repo = REPO_FALLBACKS.get(ident, f"https://github.com/{ident}")
-    return ident, version, repo
+    return ident, VERSION_LABELS.get(name, version), repo
 
 
 def _declared_dependencies() -> list[str]:
